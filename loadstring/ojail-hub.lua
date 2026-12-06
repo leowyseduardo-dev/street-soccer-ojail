@@ -1396,6 +1396,60 @@ local function flat(vector)
 	return Vector3.new(vector.X, 0, vector.Z)
 end
 
+-- ============================================================
+-- MOVEMENT GOVERNOR
+-- Server AntiCheat.lua samples root position every 0.4 s and flags
+-- anything above 23 * 1.5 + 3 = 37.5 studs/s. A single burst can
+-- pass the old module caps and still blow the 0.4 s average. This
+-- keeps every 0.4 s sliding window under 14.6 studs (36.5 studs/s).
+-- ============================================================
+
+local Governor = {
+	window = 0.4,
+	maxDistance = 14.6,
+	maxWalkSpeed = 29,
+	maxVertical = 88,
+	maxAirTime = 7.5,
+	riskSeconds = 10,
+	riskDistance = 6.4,
+	samples = {},
+	riskUntil = 0,
+	airSince = nil,
+	lastPosition = nil,
+}
+
+local function governorReset()
+	table.clear(Governor.samples)
+	Governor.airSince = nil
+	Governor.lastPosition = nil
+end
+
+local function governorUsed(now, position)
+	local samples = Governor.samples
+	table.insert(samples, { t = now, p = position })
+	while #samples > 1 and now - samples[1].t > Governor.window do
+		table.remove(samples, 1)
+	end
+	return flat(position - samples[1].p).Magnitude
+end
+
+-- Burst modules ask this before applying an impulse. Running at 34
+-- leaves ~1 stud of budget; from rest, a full dive fits.
+local function governorBudget()
+	if not cfg["system.bypass"] then
+		return nil
+	end
+	local _, _, root = getCharacter()
+	if not root then
+		return nil
+	end
+	if #Governor.samples == 0 then
+		return Governor.maxDistance
+	end
+	local used = flat(root.Position - Governor.samples[1].p).Magnitude
+	return math.max(Governor.maxDistance - used, 0)
+end
+
 local function parseGoalBounds(instance)
 	local minimum = Vector3.new(math.huge, math.huge, math.huge)
 	local maximum = Vector3.new(-math.huge, -math.huge, -math.huge)
@@ -1735,6 +1789,12 @@ local function burst(direction, speed, duration, lift)
 		maximum = (tonumber(cfg["system.speedCap"]) or 36) * 0.4 / duration * 0.85
 	end
 	local actual = math.clamp(speed, 0, maximum)
+	if cfg["system.bypass"] then
+		local budget = governorBudget()
+		if budget then
+			actual = math.min(actual, budget / duration)
+		end
+	end
 	root.AssemblyLinearVelocity = horizontal * actual + Vector3.new(0, lift or 0, 0)
 	local token = Runtime.charId
 	task.delay(duration, function()
@@ -2760,6 +2820,68 @@ local function updatePing(now)
 	end
 end
 
+local function updateGovernor(dt)
+	if not cfg["system.bypass"] then
+		governorReset()
+		return
+	end
+	local _, humanoid, root = getCharacter()
+	if not root then
+		governorReset()
+		return
+	end
+
+	local now = os.clock()
+	if humanoid.WalkSpeed > Governor.maxWalkSpeed then
+		humanoid.WalkSpeed = Governor.maxWalkSpeed
+	end
+
+	local velocity = root.AssemblyLinearVelocity
+	if velocity.Y > Governor.maxVertical then
+		root.AssemblyLinearVelocity = Vector3.new(velocity.X, Governor.maxVertical, velocity.Z)
+	end
+
+	if humanoid.FloorMaterial == Enum.Material.Air then
+		Governor.airSince = Governor.airSince or now
+		if now - Governor.airSince > Governor.maxAirTime then
+			root.AssemblyLinearVelocity = Vector3.new(velocity.X, -45, velocity.Z)
+		end
+	else
+		Governor.airSince = nil
+	end
+
+	local position = root.Position
+	if Governor.lastPosition and (position - Governor.lastPosition).Magnitude > 35 then
+		table.clear(Governor.samples)
+	end
+	Governor.lastPosition = position
+
+	local used = governorUsed(now, position)
+	if used > Governor.maxDistance + 0.35 and now >= Governor.riskUntil then
+		Governor.riskUntil = now + Governor.riskSeconds
+		notify("Bypass AC: pico detectado · 10 s en modo seguro", "danger")
+	end
+
+	local limit = now < Governor.riskUntil and Governor.riskDistance or Governor.maxDistance
+	local remaining = math.max(limit - used, 0)
+	local maxSpeed = remaining / math.max(dt, 1 / 240)
+	velocity = root.AssemblyLinearVelocity
+	local horizontal = flat(velocity)
+	if horizontal.Magnitude > maxSpeed then
+		horizontal = maxSpeed > 0 and horizontal.Unit * maxSpeed or Vector3.zero
+		root.AssemblyLinearVelocity = Vector3.new(horizontal.X, velocity.Y, horizontal.Z)
+	end
+	local constraint = Runtime.constraint
+	if constraint and constraint.Parent == root and constraint.MaxAxesForce.Magnitude > 0 then
+		local target = constraint.VectorVelocity
+		local targetHorizontal = flat(target)
+		if targetHorizontal.Magnitude > maxSpeed then
+			targetHorizontal = maxSpeed > 0 and targetHorizontal.Unit * maxSpeed or Vector3.zero
+			constraint.VectorVelocity = Vector3.new(targetHorizontal.X, target.Y, targetHorizontal.Z)
+		end
+	end
+end
+
 local function updateMovement()
 	local _, humanoid, root = getCharacter()
 	if not root then
@@ -3227,9 +3349,10 @@ end)
 local _, antiCheatBody = makeCard(
 	systemPage,
 	"Bypass Anti-Cheat",
-	"Recorta los impulsos para no romper los límites del servidor",
+	"Gobernador de 0.4 s: recorta picos de velocidad, vuelo y WalkSpeed",
 	"system.bypass",
 	function(on)
+		governorReset()
 		notify("Bypass Anti-Cheat " .. (on and "activado" or "desactivado"), on and "on" or "off")
 	end
 )
@@ -3478,6 +3601,7 @@ local function onCharacterAdded(character)
 	Runtime.gkClaimed = false
 	Runtime.afkAt = 0
 	Runtime.baseWalkSpeed = nil
+	governorReset()
 	Runtime.jerseyShirt = nil
 	Runtime.jerseyColors = nil
 	clearSensors()
@@ -3537,6 +3661,7 @@ resetConfig = function()
 	Runtime.gkClaimed = false
 	Runtime.lastPingValue = nil
 	Runtime.diveScheduled = nil
+	governorReset()
 	local _, humanoid = getCharacter()
 	if humanoid and Runtime.baseWalkSpeed then
 		humanoid.WalkSpeed = Runtime.baseWalkSpeed
@@ -3585,6 +3710,7 @@ panic = function()
 	Runtime.lastSprint = nil
 	Runtime.diveScheduled = nil
 	Runtime.lastPingValue = nil
+	governorReset()
 	setSprint(false)
 	clearSensors()
 	clearConstraint()
@@ -3621,6 +3747,7 @@ cleanup = function()
 	end
 	Runtime.baseWalkSpeed = nil
 	Runtime.lastSprint = nil
+	governorReset()
 	setSprint(false)
 	clearSensors()
 	clearConstraint()
@@ -3674,6 +3801,7 @@ table.insert(connections, RunService.Heartbeat:Connect(function(deltaTime)
 		return
 	end
 	updateMovement()
+	updateGovernor(deltaTime)
 	slowAccumulator += deltaTime
 	if slowAccumulator < 0.05 then
 		return

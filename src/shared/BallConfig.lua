@@ -68,6 +68,10 @@ Config.Movement = {
 
 Config.AntiCheat = {
 	Enabled = true,
+	ExemptUserIds = {
+		-- Agrega tu UserId para que el anti-cheat no te marque (staff / pruebas).
+		-- 123456789,
+	},
 	Action = "kick",             -- "kick" | "log"
 	SnapshotInterval = 0.4,      -- seconds between movement snapshots
 	SpeedTolerance = 1.5,        -- multiple of legit sprint speed allowed

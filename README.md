@@ -1,16 +1,18 @@
 # ojail · street soccer + anti-cheat + OJail Hub
 
-Repo con tres piezas independientes:
+Repo con cuatro piezas independientes:
 
 1. **Juego de fútbol de calle para Roblox** (server-authoritative): cancha, física custom del balón, chut con curva, stamina, marcador y **anti-cheat server-side**.
 2. **OJail Hub** para ejecutores: hub único `loadstring`-ready, keyless, con 19 módulos y UI propia en español.
 3. **Hitbox expander** standalone: script único `loadstring`-ready con UI configurable.
+4. **Bypass Anti-Cheat** standalone: gobernador de movimiento que mantiene cada ventana de 0.4 s por debajo del tope del servidor.
 
 ```
 street-soccer-ojail/
 ├── default.project.json              Rojo mapping
 ├── loadstring/
 │   ├── ojail-hub.lua                 hub completo (UI + 19 módulos)
+│   ├── ojail-anticheat-bypass.lua    gobernador anti-cheat standalone
 │   └── hitbox-expander.lua           hitbox standalone
 ├── serve.ps1                         servidor local para loadstring
 └── src/
@@ -56,15 +58,18 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/str
 | Cambia Camiseta | camiseta y color personalizados |
 | Simula Ping | muestra y empuja un ping falso |
 | Bypass de Gamepass | activa los tres bypass de una vez |
-| Bypass Anti-Cheat | recorta impulsos al tope del servidor |
+| Bypass Anti-Cheat | gobernador de 0.4 s: recorta picos de velocidad, vuelo y WalkSpeed |
 
 ### Límites alineados con el anti-cheat
 
 El servidor permite `SprintSpeed 23 × SpeedTolerance 1.5 + SpeedMargin 3 = 37.5 studs/s` y marca `WalkSpeed > 30`.
 
-- Tope de velocidad por defecto: **36 studs/s**.
+- Gobernador de movimiento: ventana deslizante de **0.4 s**, máximo **14.6 studs** por ventana (~36.5 studs/s).
+- Tope de velocidad por defecto: **34 studs/s**; el slider queda por debajo del gobernador.
 - Modo WalkSpeed con bypass: clampeado a **29**.
-- Impulsos de entrada/estirada limitados por el tope y el `SnapshotInterval` de 0.4 s.
+- Impulsos de entrada/estirada: el gobernador descuenta el presupuesto de la ventana antes de aplicar el impulso; si no entra, lo recorta.
+- Si un pico externo rompe el presupuesto: **modo seguro de 10 s** a 16 studs/s para que expiren los flags.
+- Velocidad vertical clampeada a **88**; aterrizaje forzado después de **7.5 s** en el aire.
 - Disparo global limitado a ~4.5 llamadas/s (`RemoteLimits.Shoot = 5`).
 - El script no toca remotes de administración ni el estado del servidor: solo movimiento, cámara, UI y los remotes públicos `Shoot` / `Sprint`.
 
@@ -76,6 +81,48 @@ El servidor permite `SprintSpeed 23 × SpeedTolerance 1.5 + SpeedMargin 3 = 37.5
 | Auto Estirada manual | `Q` |
 | Auto Disparo manual | `F` |
 | Velocidad | sin tecla |
+
+## Bypass Anti-Cheat (loadstring)
+
+Script independiente: funciona con el hub cargado o con cualquier otro script de movimiento. No requiere el hub.
+
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/street-soccer-ojail/main/loadstring/ojail-anticheat-bypass.lua"))()
+```
+
+- Píldora arrastrable abajo a la izquierda: **BYPASS AC · ACTIVO / SEGURO / APAGADO**.
+- `RightControl` activa o desactiva.
+- Ventana deslizante de **0.4 s** con **14.6 studs** de presupuesto (~36.5 studs/s, debajo de los 37.5 del servidor).
+- Clamp de `WalkSpeed` a **29**, velocidad vertical a **88**, aterrizaje forzado a los **7.5 s** en el aire.
+- Modo seguro de **10 s** si un pico externo rompe el presupuesto.
+- Si el ejecutor tiene `hookfunction` y `restorefunction`: limita `Shoot` a ~4.8 llamadas/s y `Sprint` a ~11.1/s.
+- Re-ejecutar destruye la instancia anterior (`getgenv().OJailACBypass`).
+- No toca el servidor y no desbanea: evita los flags que terminan en `player:Kick`. Un ban persistente (DataStore, servicio externo) no se puede levantar desde el cliente.
+
+### Si ya te expulsaron
+
+`src/server/AntiCheat.lua` no guarda bans: después de `MaxFlags` flags dentro de `FlagWindow` llama `player:Kick`. Si el juego live guarda bans aparte, ese registro se limpia desde el servidor, no desde un loadstring.
+
+Para tu propia copia del juego, la vía limpia es server-side: agregá tu UserId en `Config.AntiCheat.ExemptUserIds` antes de publicar.
+
+```lua
+-- src/shared/BallConfig.lua
+Config.AntiCheat.ExemptUserIds = { 123456789 } -- tu UserId
+```
+
+También podés llamarlo en runtime:
+
+```lua
+-- ServerScriptService/BallService (después de AntiCheat.start)
+AntiCheat.exempt(player) -- staff / pruebas
+```
+
+O para probar sin kicks:
+
+```lua
+-- src/shared/BallConfig.lua
+Config.AntiCheat.Action = "log" -- registra el flag, no expulsa
+```
 
 ## Juego — instalación manual en Studio
 

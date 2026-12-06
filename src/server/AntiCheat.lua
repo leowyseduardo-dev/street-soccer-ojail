@@ -198,6 +198,9 @@ function AntiCheat.start(config: any)
 
 	started = true
 	speedCap = (config.Movement and config.Movement.SprintSpeed) or 24
+	for _, userId in ipairs(settings.ExemptUserIds or {}) do
+		exemptions[tonumber(userId) or userId] = true
+	end
 
 	for _, player in ipairs(Players:GetPlayers()) do
 		track(player)
