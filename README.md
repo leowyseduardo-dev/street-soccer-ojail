@@ -64,8 +64,8 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/str
 
 El servidor permite `SprintSpeed 23 × SpeedTolerance 1.5 + SpeedMargin 3 = 37.5 studs/s` y marca `WalkSpeed > 30`.
 
-- Gobernador de movimiento: ventana deslizante de **0.4 s**, máximo **14.6 studs** por ventana (~36.5 studs/s).
-- Tope de velocidad por defecto: **34 studs/s**; el slider queda por debajo del gobernador.
+- Gobernador de movimiento: ventana deslizante de **0.4 s**, máximo **14.4 studs** por ventana (~36.0 studs/s).
+- Tope de velocidad por defecto: **34 studs/s**; el gobernador manda aunque subas el slider.
 - Modo WalkSpeed con bypass: clampeado a **29**.
 - Impulsos de entrada/estirada: el gobernador descuenta el presupuesto de la ventana antes de aplicar el impulso; si no entra, lo recorta.
 - Si un pico externo rompe el presupuesto: **modo seguro de 10 s** a 16 studs/s para que expiren los flags.
@@ -92,7 +92,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/str
 
 - Píldora arrastrable abajo a la izquierda: **BYPASS AC · ACTIVO / SEGURO / APAGADO**.
 - `RightControl` activa o desactiva.
-- Ventana deslizante de **0.4 s** con **14.6 studs** de presupuesto (~36.5 studs/s, debajo de los 37.5 del servidor).
+- Ventana deslizante de **0.4 s** con **14.4 studs** de presupuesto (~36.0 studs/s, debajo de los 37.5 del servidor).
 - Clamp de `WalkSpeed` a **29**, velocidad vertical a **88**, aterrizaje forzado a los **7.5 s** en el aire.
 - Modo seguro de **10 s** si un pico externo rompe el presupuesto.
 - Si el ejecutor tiene `hookfunction` y `restorefunction`: limita `Shoot` a ~4.8 llamadas/s y `Sprint` a ~11.1/s.
@@ -168,6 +168,8 @@ AntiCheat.flagged(player)         -- consulta
 AntiCheat.flag(player, "reason")  -- flag manual
 AntiCheat.setCallback(function(player, reason, count) end)
 ```
+
+`Config.AntiCheat.ExemptUserIds` acepta una lista de UserIds que nunca se marcan (staff / pruebas); se aplica al arrancar el anti-cheat.
 
 Es un anti-cheat de gameplay server-side: no es un driver ni un anti-exploit de memoria. Detecta lo que mueve el personaje y lo que golpea remotes; el hub está calibrado para quedar por debajo de esos topes.
 

@@ -1401,12 +1401,12 @@ end
 -- Server AntiCheat.lua samples root position every 0.4 s and flags
 -- anything above 23 * 1.5 + 3 = 37.5 studs/s. A single burst can
 -- pass the old module caps and still blow the 0.4 s average. This
--- keeps every 0.4 s sliding window under 14.6 studs (36.5 studs/s).
+-- keeps every 0.4 s sliding window under 14.4 studs (36.0 studs/s).
 -- ============================================================
 
 local Governor = {
 	window = 0.4,
-	maxDistance = 14.6,
+	maxDistance = 14.4,
 	maxWalkSpeed = 29,
 	maxVertical = 88,
 	maxAirTime = 7.5,
@@ -1434,8 +1434,9 @@ local function governorUsed(now, position)
 end
 
 -- Burst modules ask this before applying an impulse. Running at 34
--- leaves ~1 stud of budget; from rest, a full dive fits.
-local function governorBudget()
+-- still leaves room for a short burst because the oldest part of the
+-- window ages out while the burst plays.
+local function governorBudget(duration)
 	if not cfg["system.bypass"] then
 		return nil
 	end
@@ -1446,8 +1447,19 @@ local function governorBudget()
 	if #Governor.samples == 0 then
 		return Governor.maxDistance
 	end
-	local used = flat(root.Position - Governor.samples[1].p).Magnitude
-	return math.max(Governor.maxDistance - used, 0)
+	local now = os.clock()
+	local hold = Governor.window - math.clamp(duration or 0, 0, Governor.window)
+	local cutoff = now - hold
+	local reference = Governor.samples[1]
+	for _, sample in ipairs(Governor.samples) do
+		if sample.t <= cutoff then
+			reference = sample
+		else
+			break
+		end
+	end
+	local preBurst = flat(root.Position - reference.p).Magnitude
+	return math.max(Governor.maxDistance - preBurst, 0)
 end
 
 local function parseGoalBounds(instance)
@@ -1790,12 +1802,15 @@ local function burst(direction, speed, duration, lift)
 	end
 	local actual = math.clamp(speed, 0, maximum)
 	if cfg["system.bypass"] then
-		local budget = governorBudget()
+		local budget = governorBudget(duration)
 		if budget then
 			actual = math.min(actual, budget / duration)
 		end
 	end
 	root.AssemblyLinearVelocity = horizontal * actual + Vector3.new(0, lift or 0, 0)
+	if Runtime.constraint and Runtime.constraintRoot == root and Runtime.constraint.MaxAxesForce.Magnitude > 0 then
+		Runtime.constraint.VectorVelocity = horizontal * actual
+	end
 	local token = Runtime.charId
 	task.delay(duration, function()
 		if not Runtime.active or token ~= Runtime.charId or not root.Parent then
@@ -1804,6 +1819,9 @@ local function burst(direction, speed, duration, lift)
 		local velocity = root.AssemblyLinearVelocity
 		if velocity.Magnitude > 45 then
 			root.AssemblyLinearVelocity = Vector3.new(velocity.X * 0.22, velocity.Y, velocity.Z * 0.22)
+		end
+		if Runtime.constraint and Runtime.constraintRoot == root and Runtime.constraint.MaxAxesForce.Magnitude > 0 then
+			Runtime.constraint.VectorVelocity = Vector3.zero
 		end
 	end)
 end

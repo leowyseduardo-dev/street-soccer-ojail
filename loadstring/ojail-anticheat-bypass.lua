@@ -2,7 +2,7 @@
 	OJail Anti-Cheat Bypass — Realistic Street Soccer
 	-------------------------------------------------
 	Movimiento dentro de los límites del servidor:
-	  · 0.4 s de ventana deslizante, 14.6 studs máximo (36.5 studs/s)
+	  · 0.4 s de ventana deslizante, 14.4 studs máximo (36.0 studs/s)
 	  · WalkSpeed nunca por encima de 29
 	  · velocidad vertical máxima 88
 	  · aterrizaje forzado después de 7.5 s en el aire
@@ -33,7 +33,7 @@ end
 
 local CONFIG = {
 	window = 0.4,
-	maxDistance = 14.6,
+	maxDistance = 14.4,
 	maxWalkSpeed = 29,
 	maxVertical = 88,
 	maxAirTime = 7.5,
@@ -255,6 +255,10 @@ local function installRemoteLimit(remote, interval)
 	end)
 
 	if ok and original then
+		if destroyed then
+			pcall(restorefunction, original)
+			return
+		end
 		table.insert(hooks, function()
 			pcall(restorefunction, original)
 		end)
