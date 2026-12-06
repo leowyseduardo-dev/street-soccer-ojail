@@ -1,6 +1,6 @@
 --[[
 	HITBOX EXPANDER — configurable UI, loadstring-ready.
-	loadstring(game:HttpGet("https://raw.githubusercontent.com/OWNER/REPO/main/loadstring/hitbox-expander.lua"))()
+	loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/street-soccer-ojail/main/loadstring/hitbox-expander.lua"))()
 
 	Client-side only. Expands other players' HumanoidRootPart (or every BasePart),
 	with team/friend filters, optional NPC targets, a visualizer, per-axis sizing,

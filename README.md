@@ -71,7 +71,7 @@ Es un anti-cheat de gameplay server-side: no es un driver ni un anti-exploit de 
 Requisitos: ejecutor con `loadstring`, `game:HttpGet`, `gethui`/`getgenv` opcionales.
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/OWNER/REPO/main/loadstring/hitbox-expander.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/street-soccer-ojail/main/loadstring/hitbox-expander.lua"))()
 ```
 
 Opciones de UI: activar, tamaño uniforme 2–30 studs, ejes X/Y/Z, ignorar equipo, ignorar amigos, incluir NPCs, cuerpo completo (todas las `BasePart`), visualizar + transparencia, tecla de toggle, guardar config en JSON (`hitbox_expander_config.json` vía `writefile`), reset.
@@ -93,12 +93,14 @@ Luego, en el ejecutor:
 loadstring(game:HttpGet("http://127.0.0.1:8080/loadstring/hitbox-expander.lua"))()
 ```
 
-### Publicar en GitHub
+### Publicado
+
+https://github.com/leowyseduardo-dev/street-soccer-ojail
+
+Push de actualizaciones:
 
 ```
-git remote add origin https://github.com/OWNER/REPO.git
-git branch -M main
-git push -u origin main
+git add -A
+git commit -m "update"
+git push
 ```
-
-Reemplaza `OWNER/REPO` en la URL del loadstring.
