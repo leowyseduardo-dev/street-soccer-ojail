@@ -1,15 +1,17 @@
-# ojail · street soccer + anti-cheat + hitbox expander
+# ojail · street soccer + anti-cheat + OJail Hub
 
-Repo con dos piezas independientes:
+Repo con tres piezas independientes:
 
 1. **Juego de fútbol de calle para Roblox** (server-authoritative): cancha, física custom del balón, chut con curva, stamina, marcador y **anti-cheat server-side**.
-2. **Hitbox expander** para ejecutores: script único `loadstring`-ready con UI configurable.
+2. **OJail Hub** para ejecutores: hub único `loadstring`-ready, keyless, con 19 módulos y UI propia en español.
+3. **Hitbox expander** standalone: script único `loadstring`-ready con UI configurable.
 
 ```
 street-soccer-ojail/
 ├── default.project.json              Rojo mapping
 ├── loadstring/
-│   └── hitbox-expander.lua           script del ejecutor (UI incluida)
+│   ├── ojail-hub.lua                 hub completo (UI + 19 módulos)
+│   └── hitbox-expander.lua           hitbox standalone
 ├── serve.ps1                         servidor local para loadstring
 └── src/
     ├── shared/BallConfig.lua         ModuleScript (tuning + anti-cheat)
@@ -18,6 +20,62 @@ street-soccer-ojail/
     ├── server/AntiCheat.lua          ModuleScript
     └── client/StreetSoccerClient.client.lua
 ```
+
+## OJail Hub (loadstring)
+
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/street-soccer-ojail/main/loadstring/ojail-hub.lua"))()
+```
+
+- Keyless, un solo archivo, sin librería de UI externa.
+- UI en español: pestañas **Combate**, **Movimiento**, **Alcance**, **Bypass** y **Sistema**.
+- Botón flotante y arrastre táctil para móvil; ventana arrastrable en PC.
+- 5 temas (Violeta, Cian, Lima, Rosa, Naranja), transparencia y notificaciones.
+- Config persistente en `ojail_hub_v1.json` vía `writefile`/`readfile`.
+- Re-ejecutar el loadstring destruye la instancia anterior (`getgenv().OJailHub`).
+
+### Módulos
+
+| módulo | qué hace |
+|---|---|
+| Auto Estirada | reacción humanizada, chequeo de arco, salto y rebote |
+| Auto Entrada | entrada automática con rango, ángulo y predicción |
+| Auto Regate | conduce el balón hacia el arco rival |
+| Auto Disparo | potencia automática, curva, lado de ataque y animación |
+| Auto Arquero | se posiciona bajo el arco y guarda solo |
+| Velocidad | 34 studs/s por defecto, modo Bypass o WalkSpeed |
+| Stamina Infinita | mantiene el ritmo de sprint sin barra |
+| Impulso de Entrada | multiplica el impulso de las entradas |
+| Impulso de Estirada | multiplica el impulso de las estiradas |
+| Anti AFK | salto periódico contra la expulsión por inactividad |
+| Alcance | caja delantera que jala el balón |
+| Alcance de Cabeza | caja aérea para remates de cabeza |
+| Alcance de Arquero | hitbox de arquero configurable |
+| Bypass de Celebración | reproduce celebraciones sin poseerlas |
+| Bypass de Regate | ejecuta regates especiales (Elastico, Rainbow, Nutmeg, Heel Chop, Stepover, Spin) |
+| Cambia Camiseta | camiseta y color personalizados |
+| Simula Ping | muestra y empuja un ping falso |
+| Bypass de Gamepass | activa los tres bypass de una vez |
+| Bypass Anti-Cheat | recorta impulsos al tope del servidor |
+
+### Límites alineados con el anti-cheat
+
+El servidor permite `SprintSpeed 23 × SpeedTolerance 1.5 + SpeedMargin 3 = 37.5 studs/s` y marca `WalkSpeed > 30`.
+
+- Tope de velocidad por defecto: **36 studs/s**.
+- Modo WalkSpeed con bypass: clampeado a **29**.
+- Impulsos de entrada/estirada limitados por el tope y el `SnapshotInterval` de 0.4 s.
+- Disparo global limitado a ~4.5 llamadas/s (`RemoteLimits.Shoot = 5`).
+- El script no toca remotes de administración ni el estado del servidor: solo movimiento, cámara, UI y los remotes públicos `Shoot` / `Sprint`.
+
+### Teclas
+
+| acción | tecla por defecto |
+|---|---|
+| mostrar / ocultar UI | `RightShift` |
+| Auto Estirada manual | `Q` |
+| Auto Disparo manual | `F` |
+| Velocidad | sin tecla |
 
 ## Juego — instalación manual en Studio
 
@@ -64,7 +122,7 @@ AntiCheat.flag(player, "reason")  -- flag manual
 AntiCheat.setCallback(function(player, reason, count) end)
 ```
 
-Es un anti-cheat de gameplay server-side: no es un driver ni un anti-exploit de memoria. Detecta lo que mueve el personaje y lo que golpea remotes; un hitbox expander visual no lo dispara porque no toca el servidor.
+Es un anti-cheat de gameplay server-side: no es un driver ni un anti-exploit de memoria. Detecta lo que mueve el personaje y lo que golpea remotes; el hub está calibrado para quedar por debajo de esos topes.
 
 ## Hitbox expander (loadstring)
 
@@ -90,7 +148,7 @@ powershell -ExecutionPolicy Bypass -File .\serve.ps1
 Luego, en el ejecutor:
 
 ```lua
-loadstring(game:HttpGet("http://127.0.0.1:8080/loadstring/hitbox-expander.lua"))()
+loadstring(game:HttpGet("http://127.0.0.1:8080/loadstring/ojail-hub.lua"))()
 ```
 
 ### Publicado
