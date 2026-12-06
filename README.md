@@ -5,14 +5,16 @@ Repo con cuatro piezas independientes:
 1. **Juego de fútbol de calle para Roblox** (server-authoritative): cancha, física custom del balón, chut con curva, stamina, marcador y **anti-cheat server-side**.
 2. **OJail Hub** para ejecutores: hub único `loadstring`-ready, keyless, con 19 módulos y UI propia en español.
 3. **Hitbox expander** standalone: script único `loadstring`-ready con UI configurable.
-4. **Bypass Anti-Cheat** standalone: gobernador de movimiento que mantiene cada ventana de 0.4 s por debajo del tope del servidor.
+4. **Movimiento CFrame** standalone: velocidad por CFrame sin hooks, sin remotes y sin escribir `AssemblyLinearVelocity`.
+5. **Test mínimo CFrame**: script sin UI ni hooks para aislar si el ban viene del juego o del script.
 
 ```
 street-soccer-ojail/
 ├── default.project.json              Rojo mapping
 ├── loadstring/
 │   ├── ojail-hub.lua                 hub completo (UI + 19 módulos)
-│   ├── ojail-anticheat-bypass.lua    gobernador anti-cheat standalone
+│   ├── ojail-anticheat-bypass.lua    movimiento CFrame standalone
+│   ├── ojail-cframe-test.lua         test mínimo sin UI ni hooks
 │   └── hitbox-expander.lua           hitbox standalone
 ├── serve.ps1                         servidor local para loadstring
 └── src/
@@ -36,7 +38,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/str
 - UI en español: pestañas **Combate**, **Movimiento**, **Alcance**, **Bypass** y **Sistema**.
 - Botón flotante y arrastre táctil para móvil; ventana arrastrable en PC.
 - 5 temas (Violeta, Cian, Lima, Rosa, Naranja), transparencia y notificaciones.
-- Config persistente en `ojail_hub_v1.json` vía `writefile`/`readfile`.
+- Config persistente en `ojail_hub_v2.json` vía `writefile`/`readfile`. La v1 no se carga: traía velocidad 34 y boosters encendidos.
 - Re-ejecutar el loadstring destruye la instancia anterior (`getgenv().OJailHub`).
 
 ### Módulos
@@ -48,10 +50,10 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/str
 | Auto Regate | conduce el balón hacia el arco rival |
 | Auto Disparo | potencia automática, curva, lado de ataque y animación |
 | Auto Arquero | se posiciona bajo el arco y guarda solo |
-| Velocidad | 34 studs/s por defecto, CFrame en modo Bypass o WalkSpeed |
+| Velocidad | 26 studs/s por defecto, máximo 30, CFrame puro |
 | Stamina Infinita | mantiene el ritmo de sprint sin barra |
-| Impulso de Entrada | multiplica el impulso de las entradas |
-| Impulso de Estirada | multiplica el impulso de las estiradas |
+| Impulso de Entrada | apagado: el impulso horizontal es el gatillo de ban más común |
+| Impulso de Estirada | apagado por la misma razón |
 | Anti AFK | salto periódico contra la expulsión por inactividad |
 | Alcance | caja delantera que jala el balón |
 | Alcance de Cabeza | caja aérea para remates de cabeza |
@@ -61,22 +63,24 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/str
 | Cambia Camiseta | camiseta y color personalizados |
 | Simula Ping | muestra y empuja un ping falso |
 | Bypass de Gamepass | activa los tres bypass de una vez |
-| Bypass Anti-Cheat | CFrame + guardia de Kick + ventana de 0.4 s + límite de remotes; siempre activo |
+| Movimiento CFrame | CFrame puro, base 16, sin hooks, sin remotes, sin tocar ALV |
 
-### Límites alineados con el anti-cheat
+### Límites y modo seguro
 
-El servidor permite `SprintSpeed 23 × SpeedTolerance 1.5 + SpeedMargin 3 = 37.5 studs/s` y marca `WalkSpeed > 30`. El anti-cheat cliente del juego (DevForum del desarrollador) calcula `MAX = velocidad_base × 1.5 = 24` y llama `player:Kick("Speedhacks")` si la velocidad horizontal de `AssemblyLinearVelocity` supera ese valor. Por eso el bypass anterior fallaba: subía la velocidad por física y el cliente lo veía.
+El servidor permite `SprintSpeed 23 × SpeedTolerance 1.5 + SpeedMargin 3 = 37.5 studs/s` y marca `WalkSpeed > 30`. El anti-cheat cliente del juego calcula `MAX = velocidad_base × 1.5 = 24` y llama `player:Kick("Speedhacks")` si la velocidad horizontal de `AssemblyLinearVelocity` supera ese valor.
 
-- El módulo Bypass Anti-Cheat arranca **activo** al cargar el hub, aunque el JSON guardado lo tenga apagado; aplica un primer clamp antes del primer `Heartbeat` y no se puede apagar desde la UI.
-- La velocidad sostenida va por **CFrame**: agrega desplazamiento al `HumanoidRootPart` sin inflar `AssemblyLinearVelocity`. El cliente sigue viendo velocidad de caminata/sprint normal.
-- `WalkSpeed` y la velocidad horizontal real quedan clavados a **23** (por debajo del umbral cliente de 24). La UI no permite pasar de **35 studs/s**; el valor seguro por defecto es **34**.
-- Gobernador de posición: ventana deslizante de **0.4 s**, máximo **13.6 studs** por ventana (34.0 studs/s, con margen contra los 37.5 del servidor).
-- Impulsos de entrada/estirada: también van por **CFrame**; el gobernador descuenta el presupuesto de la ventana antes de aplicarlos y recorta el excedente.
-- Si un script externo rompe la ventana: corrección de posición inmediata (hasta 6 studs por frame). Si el pico pasa de 37 studs/s: **modo seguro de 10 s** a 16 studs/s para que expiren los flags.
-- Velocidad vertical clampeada a **88**; aterrizaje forzado después de **7.5 s** en el aire.
-- Guardia cliente: hook de `LocalPlayer:Kick` (si el ejecutor soporta `hookmetamethod` o `getrawmetatable`), bloqueo de remotes con nombres de anti-cheat y desactivación de `LocalScript` llamados `AntiCheat` / `ExploitGuard`.
-- Disparo global limitado a ~4.8 llamadas/s (`RemoteLimits.Shoot = 5` del servidor) y sprint a ~11.1/s (`RemoteLimits.Sprint = 12` del servidor).
-- El script no toca remotes de administración ni el estado del servidor: solo movimiento, cámara, UI y los remotes públicos `Shoot` / `Sprint`.
+La **1.2** sacó todo lo que la 1.1 agregaba y que el juego puede detectar al inyectar:
+
+- **Sin hooks**: no hay `hookmetamethod`, ni `hookfunction`, ni hook de `Kick`.
+- **Sin bloqueo de remotes**: no se reemplaza `FireServer` ni se corta el heartbeat del anti-cheat.
+- **Sin desactivar scripts**: no se tocan `LocalScript` llamados `AntiCheat`.
+- **Sin gobernador de posición**: no hay tirones de `CFrame` hacia atrás ni modo seguro de 10 s.
+- **Sin escrituras a `AssemblyLinearVelocity`**: la base queda en `WalkSpeed 16` y el CFrame agrega `target - 16`.
+- **Velocidad 26 por defecto**, máximo **30**. La 1.1 usaba 34 y los boosters 4x/3x; eso es lo que probablemente disparó el ban instantáneo.
+- **Config nueva `ojail_hub_v2.json`**: no hereda la velocidad 34, los boosters ni los módulos que tenías guardados.
+- **Velocidad desactivada al cargar**: el hub entra sin moverte. Si no te banea, activá Velocidad en 16 y subí de a 2.
+
+La velocidad vertical y el aterrizaje forzado quedaron fuera del modo seguro: escribir `AssemblyLinearVelocity` vertical también es detectable.
 
 ### Teclas
 
@@ -87,34 +91,37 @@ El servidor permite `SprintSpeed 23 × SpeedTolerance 1.5 + SpeedMargin 3 = 37.5
 | Auto Disparo manual | `F` |
 | Velocidad | sin tecla |
 
-## Bypass Anti-Cheat (loadstring)
+## Movimiento CFrame (loadstring)
 
-Script independiente: funciona con el hub cargado o con cualquier otro script de movimiento. No requiere el hub.
+Script independiente: no requiere el hub. Si el hub OJail ya está cargado, detecta `getgenv().OJailHub` y no hace nada para no sumar dos velocidades.
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/street-soccer-ojail/main/loadstring/ojail-anticheat-bypass.lua"))()
 ```
 
-> Si `main` te devuelve la versión vieja con toggle, usá el commit fijado:
-> `https://raw.githubusercontent.com/leowyseduardo-dev/street-soccer-ojail/54089523544d2ee1810b49ddc28bf89fbf4c58e6/loadstring/ojail-anticheat-bypass.lua`
+- 26 studs/s, base 16, máximo 30 en `CONFIG`.
+- **Sin hooks, sin remotes, sin escribir `AssemblyLinearVelocity`.**
+- Píldora arrastrable abajo a la izquierda: **CFRAME 26 · ACTIVO** o **HUB OJAIL · ACTIVO**.
+- Para quitarlo: `getgenv().OJailCFrame.destroy()` o re-ejecutar.
+- No promete proteger otros scripts: solo mueve por CFrame. Un script de física que suba `AssemblyLinearVelocity` no lo cubre.
 
-- Arranca **activo en el mismo tick** de ejecución: no es opt-in. El primer clamp corre antes que el primer `Heartbeat`; los hooks de remotos se instalan en el mismo tick si `BallRemotes` ya existe.
-- Píldora arrastrable abajo a la izquierda: **BYPASS AC · ACTIVO / SEGURO**. No hay toggle ni tecla de activación; solo muestra el estado.
-- Para quitarlo, re-ejecutá el script con una versión nueva o llamá `getgenv().OJailACBypass.destroy()`.
-- Ventana deslizante de **0.4 s** con **13.6 studs** de presupuesto (34.0 studs/s, debajo de los 37.5 del servidor).
-- Clamp de `WalkSpeed` y velocidad horizontal a **23** (umbral cliente: 24). Velocidad vertical a **88**, aterrizaje forzado a los **7.5 s** en el aire.
-- Compatible con scripts de velocidad por **CFrame**: no los frena porque no inflan `AssemblyLinearVelocity`. Si un script externo mueve por física, lo recorta a 23.
-- Si un script externo rompe la ventana, corrige la posición; si el pico pasa de 37 studs/s, entra en **modo seguro de 10 s**.
-- Guardia cliente: hook de `LocalPlayer:Kick`, bloqueo de remotes de reporte con nombres de anti-cheat y desactivación de `LocalScript` llamados `AntiCheat` / `ExploitGuard`.
-- Si el ejecutor tiene `hookfunction` y `restorefunction`: limita `Shoot` a ~4.8 llamadas/s y `Sprint` a ~11.1/s.
-- Re-ejecutar destruye la instancia anterior (`getgenv().OJailACBypass`).
-- No toca el servidor y no desbanea: evita los flags que terminan en `player:Kick`. Un ban persistente (DataStore, servicio externo) no se puede levantar desde el cliente.
+## Test mínimo (loadstring)
 
-### Por qué el bypass anterior te baneaba
+Sin UI, sin hooks, sin remotes, sin config. Solo CFrame a 20 studs/s. Es el script que hay que probar primero en un alt:
 
-El script viejo aceleraba con `AssemblyLinearVelocity` o `LinearVelocity`. Eso funcionaba contra el chequeo de posición del servidor, pero el anti-cheat **cliente** del juego mira la velocidad horizontal real: si pasa de **24**, llama `Kick("Speedhacks")` antes de que el servidor procese nada. El kick es local, por eso no importaba que el servidor permitiera 37.5.
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/street-soccer-ojail/main/loadstring/ojail-cframe-test.lua"))()
+```
 
-La versión nueva hace lo que Krita/Hyperion: el desplazamiento extra va por **CFrame**, que mueve el personaje sin escribir velocidad. `AssemblyLinearVelocity` queda en 16–23, por debajo del umbral. El gobernador de posición cubre el otro lado (servidor) con 34 studs/s sostenidos y ventana de 0.4 s.
+- Si te banea **al cargar o al caminar** con esto, el ban no viene del hub ni de los hooks: viene de la cuenta, del dispositivo o de una detección server-side.
+- Si no te banea, subí `SPEED` de 20 a 22, 24 y 26 en el archivo, o usá el hub 1.2 con Velocidad en 16 y subí de a 2.
+- No hay GUI ni key: el script no tiene nada que ocultar.
+
+### Por qué la 1.1 baneó al instante
+
+La 1.1 no baneó por el CFrame en sí: baneó por las capas que se agregaron alrededor. Hookear `__namecall` para bloquear `Kick`, reemplazar `FireServer`, desactivar `LocalScript` de anti-cheat y corregir la posición con tirones de CFrame son cosas que un anti-cheat puede detectar en el mismo tick de inyección. El servidor también puede ver que el cliente dejó de mandar su heartbeat o que un remoto de reporte nunca llega.
+
+La 1.2 saca todo eso. El único movimiento extra es `root.CFrame = root.CFrame + dirección × (target - 16) × dt`, con `WalkSpeed` en 16. Es el mismo método de los scripts de velocidad CFrame que sobreviven, pero a 26 en vez de 34.
 
 ### Límite real: el ban persistente
 

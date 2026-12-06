@@ -242,9 +242,7 @@ if previous then
 end
 env.OJailHub = nil
 
--- Se instala después de destruir la versión anterior para que su
--- cleanup no deshaga los hooks nuevos.
-protectClient()
+-- Modo seguro: sin hooks de cliente. El bypass es solo CFrame.
 
 -- ============================================================
 -- CONFIG
@@ -259,7 +257,7 @@ local DEFAULTS = {
 
 	-- system
 	["system.bypass"] = true,
-	["system.speedCap"] = 34,
+	["system.speedCap"] = 30,
 
 	-- auto dive
 	["autoDive.enabled"] = false,
@@ -305,18 +303,18 @@ local DEFAULTS = {
 	-- speed
 	["speed.enabled"] = false,
 	["speed.mode"] = "Bypass",
-	["speed.value"] = 34,
+	["speed.value"] = 26,
 	["speed.keybind"] = "",
 
 	-- stamina
 	["stamina.enabled"] = false,
 	["stamina.speed"] = 23,
 
-	-- boosters
-	["tackleBoost.enabled"] = true,
-	["tackleBoost.mult"] = 4,
-	["diveBoost.enabled"] = true,
-	["diveBoost.mult"] = 3,
+	-- boosters (apagados en modo seguro: el impulso horizontal es detectable)
+	["tackleBoost.enabled"] = false,
+	["tackleBoost.mult"] = 1,
+	["diveBoost.enabled"] = false,
+	["diveBoost.mult"] = 1,
 
 	-- anti afk
 	["antiAfk.enabled"] = false,
@@ -366,7 +364,7 @@ local DEFAULTS = {
 	["ping.value"] = 120,
 }
 
-local CONFIG_FILE = "ojail_hub_v1.json"
+local CONFIG_FILE = "ojail_hub_v2.json"
 local cfg = {}
 for key, value in pairs(DEFAULTS) do
 	cfg[key] = value
@@ -394,8 +392,8 @@ end
 -- El bypass no es opt-in: si el jugador entra con flags acumulados
 -- no hay tiempo para activar un toggle antes del primer snapshot.
 cfg["system.bypass"] = true
-cfg["system.speedCap"] = math.clamp(tonumber(cfg["system.speedCap"]) or 34, 24, 35)
-cfg["speed.value"] = math.clamp(tonumber(cfg["speed.value"]) or 34, 16, 35)
+cfg["system.speedCap"] = math.clamp(tonumber(cfg["system.speedCap"]) or 30, 16, 30)
+cfg["speed.value"] = math.clamp(tonumber(cfg["speed.value"]) or 26, 16, 30)
 cfg["stamina.speed"] = math.clamp(tonumber(cfg["stamina.speed"]) or 23, 16, 23)
 
 local dirtyAt = 0
@@ -1680,28 +1678,8 @@ local function governorBudget(duration)
 	return math.max(Governor.maxDistance - preBurst, 0)
 end
 
--- Clamp temprano: si el anti-cheat cliente corre en RenderStepped,
--- no debe ver una velocidad escrita por otro script en el frame anterior.
-if RunService.RenderStepped then
-	table.insert(connections, RunService.RenderStepped:Connect(function()
-		if not guardActive then
-			return
-		end
-		local _, humanoid, root = getCharacter()
-		if not root then
-			return
-		end
-		if humanoid.WalkSpeed > Governor.maxWalkSpeed then
-			humanoid.WalkSpeed = Governor.maxWalkSpeed
-		end
-		local velocity = root.AssemblyLinearVelocity
-		local horizontal = flat(velocity)
-		if horizontal.Magnitude > Governor.maxVelocity then
-			horizontal = horizontal.Unit * Governor.maxVelocity
-			root.AssemblyLinearVelocity = Vector3.new(horizontal.X, velocity.Y, horizontal.Z)
-		end
-	end))
-end
+-- Sin clamp en RenderStepped: escribir AssemblyLinearVelocity es
+-- exactamente lo que el anti-cheat cliente puede detectar.
 
 local function parseGoalBounds(instance)
 	local minimum = Vector3.new(math.huge, math.huge, math.huge)
@@ -2040,19 +2018,8 @@ local function installRemoteSet(folder)
 	installRemoteLimit(folder:FindFirstChild("Sprint"), REMOTE_LIMITS.Sprint)
 end
 
-do
-	local folder = ReplicatedStorage:FindFirstChild("BallRemotes")
-	if folder then
-		installRemoteSet(folder)
-	else
-		task.spawn(function()
-			local waited = ReplicatedStorage:WaitForChild("BallRemotes", 15)
-			if guardActive and waited then
-				installRemoteSet(waited)
-			end
-		end)
-	end
-end
+-- Sin hooks de remotes: el servidor puede detectar FireServer reemplazado
+-- y un remoto bloqueado deja de mandar el heartbeat que el anti-cheat espera.
 
 local function getShootRemote()
 	return findRemote({ "shoot", "kick", "shot", "power" }, "shoot")
@@ -2089,35 +2056,11 @@ local function burst(direction, speed, duration, lift)
 	if not root or not humanoid then
 		return
 	end
-	local horizontal = flat(direction)
-	if horizontal.Magnitude < 0.01 then
-		return
-	end
-	horizontal = horizontal.Unit
-	duration = math.clamp(duration or 0.12, 0.05, 0.25)
 
-	local maximum = 1e9
-	if cfg["system.bypass"] then
-		maximum = (tonumber(cfg["system.speedCap"]) or 34) * 0.4 / duration * 0.85
-	end
-	local actual = math.clamp(speed, 0, maximum)
-	if cfg["system.bypass"] then
-		local budget = governorBudget(duration)
-		if budget then
-			actual = math.min(actual, budget / duration)
-		end
-	end
-	actual = math.max(actual, 0)
-
-	-- El impulso horizontal va por CFrame: no toca AssemblyLinearVelocity.
-	Runtime.burst = {
-		expires = os.clock() + duration,
-		speed = actual,
-		dir = horizontal,
-	}
-
-	-- El salto sí necesita velocidad vertical; el anti-cheat cliente
-	-- solo mide la horizontal.
+	-- Modo seguro: sin impulso horizontal. Los boosters de entrada y
+	-- estirada son el gatillo más común de ban instantáneo. El salto
+	-- vertical se mantiene porque el anti-cheat cliente mide horizontal.
+	Runtime.burst = nil
 	if lift and lift > 0 then
 		local velocity = root.AssemblyLinearVelocity
 		root.AssemblyLinearVelocity = Vector3.new(
@@ -3225,93 +3168,61 @@ local function updateMovement(dt)
 		Runtime.burst = nil
 		return
 	end
-	if Runtime.baseWalkSpeed and not (cfg["speed.enabled"] and cfg["speed.mode"] == "WalkSpeed") then
+
+	local speedOn = cfg["speed.enabled"] == true
+	local mode = cfg["speed.mode"]
+	local walkMode = speedOn and mode == "WalkSpeed"
+
+	if Runtime.baseWalkSpeed and not walkMode then
 		humanoid.WalkSpeed = Runtime.baseWalkSpeed
 		Runtime.baseWalkSpeed = nil
 	end
 
 	dt = math.clamp(dt or 1 / 60, 0, 1 / 30)
-	local now = os.clock()
 	local move = humanoid.MoveDirection
 	local moving = move.Magnitude > 0.05
-	local desired = 0
-	local mode = cfg["speed.mode"]
 
-	if cfg["speed.enabled"] then
-		desired = tonumber(cfg["speed.value"]) or 34
-		if cfg["system.bypass"] then
-			desired = math.min(desired, tonumber(cfg["system.speedCap"]) or 34)
-		end
-		desired = math.max(desired, 0)
-	elseif cfg["stamina.enabled"] and moving then
-		desired = math.max(tonumber(cfg["stamina.speed"]) or 23, 16)
-		if cfg["system.bypass"] then
-			desired = math.min(desired, 23)
-		end
+	if walkMode then
+		Runtime.baseWalkSpeed = Runtime.baseWalkSpeed or humanoid.WalkSpeed
+		humanoid.WalkSpeed = math.clamp(tonumber(cfg["speed.value"]) or 23, 16, 23)
+		setSprint(false)
+		return
 	end
 
-	if cfg["speed.enabled"] and mode == "WalkSpeed" then
-		Runtime.baseWalkSpeed = Runtime.baseWalkSpeed or humanoid.WalkSpeed
-		local walkDesired = desired
-		if cfg["system.bypass"] then
-			walkDesired = math.min(walkDesired, 23)
+	if speedOn then
+		local target = math.clamp(tonumber(cfg["speed.value"]) or 26, 16, 30)
+		local cap = math.clamp(tonumber(cfg["system.speedCap"]) or 30, 16, 30)
+		target = math.min(target, cap)
+		-- Base fija 16: el CFrame agrega exactamente target - 16 y
+		-- AssemblyLinearVelocity nunca se escribe.
+		humanoid.WalkSpeed = 16
+		setSprint(false)
+		Runtime.burst = nil
+		if target > 16 then
+			local direction = move
+			if direction.Magnitude < 0.05 then
+				local horizontal = flat(root.AssemblyLinearVelocity)
+				if horizontal.Magnitude > 1 then
+					direction = horizontal.Unit
+				end
+			end
+			local unit = flat(direction)
+			if unit.Magnitude > 0.01 then
+				root.CFrame = root.CFrame + unit.Unit * ((target - 16) * dt)
+			end
 		end
-		humanoid.WalkSpeed = walkDesired
 		if Runtime.constraint then
 			Runtime.constraint.MaxAxesForce = Vector3.zero
-		end
-		if cfg["stamina.enabled"] then
-			setSprint(true)
-		else
-			setSprint(false)
 		end
 		return
 	end
 
-	if cfg["stamina.enabled"] then
+	-- Sin speed: stamina normal, sin CFrame.
+	if cfg["stamina.enabled"] and moving then
 		setSprint(true)
 	else
 		setSprint(false)
 	end
-
-	local burst = Runtime.burst
-	local burstActive = burst and now < burst.expires
-	local direction = move
-	local target = desired
-	if burstActive then
-		direction = burst.dir
-		target = math.max(target, burst.speed)
-	elseif burst then
-		Runtime.burst = nil
-	end
-
-	if direction.Magnitude < 0.05 then
-		local horizontal = flat(root.AssemblyLinearVelocity)
-		if horizontal.Magnitude > 1 then
-			direction = horizontal.Unit
-		end
-	end
-	if target <= 0 or direction.Magnitude < 0.05 then
-		if Runtime.constraint then
-			Runtime.constraint.MaxAxesForce = Vector3.zero
-		end
-		return
-	end
-
-	-- Total speed = movimiento normal + extra CFrame. La base toma
-	-- el mayor entre WalkSpeed y la velocidad horizontal real para no
-	-- sumar dos veces cuando el juego mueve por física. El extra nunca
-	-- pasa por AssemblyLinearVelocity, que es lo que mide el cliente.
-	local velocityBase = math.min(flat(root.AssemblyLinearVelocity).Magnitude, 23)
-	local base = math.max(math.min(humanoid.WalkSpeed, 23), velocityBase)
-	local extra = math.max(target - base, 0)
-	if extra > 0 then
-		local unit = flat(direction)
-		if unit.Magnitude > 0.01 then
-			root.CFrame = root.CFrame + unit.Unit * (extra * dt)
-		end
-	end
-
 	if Runtime.constraint then
 		Runtime.constraint.MaxAxesForce = Vector3.zero
 	end
@@ -3456,14 +3367,14 @@ end)
 local _, speedBody = makeCard(
 	movementPage,
 	"Velocidad",
-	"CFrame en modo Bypass: mueve sin tocar AssemblyLinearVelocity",
+	"CFrame puro, base 16: no escribe AssemblyLinearVelocity ni toca remotes",
 	"speed.enabled",
 	function(on)
 		notify("Velocidad " .. (on and "activado" or "desactivado"), on and "on" or "off")
 	end
 )
 makeDropdown(speedBody, "speed.mode", "Modo", { "Bypass", "WalkSpeed" })
-makeSlider(speedBody, "speed.value", "Velocidad", 16, 35, 1, function(value)
+makeSlider(speedBody, "speed.value", "Velocidad", 16, 30, 1, function(value)
 	return string.format("%d studs/s", value)
 end)
 makeKeybind(speedBody, "speed.keybind", "Tecla de velocidad")
@@ -3723,11 +3634,11 @@ end)
 
 local _, antiCheatBody = makeCard(
 	systemPage,
-	"Bypass Anti-Cheat",
-	"Siempre activo: CFrame + guardia de Kick + límite de remotes. No se apaga.",
+	"Movimiento CFrame",
+	"Sin hooks, sin remotes, sin desactivar scripts. Solo CFrame sobre la base de 16.",
 	nil
 )
-makeSlider(antiCheatBody, "system.speedCap", "Límite de velocidad", 24, 35, 1, function(value)
+makeSlider(antiCheatBody, "system.speedCap", "Tope de velocidad", 16, 30, 1, function(value)
 	return string.format("%d studs/s", value)
 end)
 
@@ -4100,7 +4011,7 @@ panic = function()
 	end
 	refreshUI()
 	markDirty()
-	notify("Módulos desactivados; bypass anti-cheat sigue activo", "danger")
+	notify("Módulos desactivados; movimiento CFrame sigue activo", "danger")
 end
 
 cleanup = function()
@@ -4183,16 +4094,14 @@ cleanup = function()
 	end
 end
 
--- main loop: primer clamp antes del primer Heartbeat
+-- main loop: CFrame puro, sin gobernador de posición ni clamps de ALV
 local slowAccumulator = 0
 updateMovement(1 / 60)
-updateGovernor(1 / 60)
 table.insert(connections, RunService.Heartbeat:Connect(function(deltaTime)
 	if not active then
 		return
 	end
 	updateMovement(deltaTime)
-	updateGovernor(deltaTime)
 	slowAccumulator += deltaTime
 	if slowAccumulator < 0.05 then
 		return
@@ -4214,7 +4123,7 @@ table.insert(connections, RunService.Heartbeat:Connect(function(deltaTime)
 end))
 
 env.OJailHub = {
-	version = "1.1",
+	version = "1.2",
 	destroy = cleanup,
 	toggle = toggleWindow,
 	config = cfg,
