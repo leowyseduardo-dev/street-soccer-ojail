@@ -29,6 +29,9 @@ street-soccer-ojail/
 loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/street-soccer-ojail/main/loadstring/ojail-hub.lua"))()
 ```
 
+> `main` ya sirve esta versión. Si tu ejecutor o el CDN de GitHub te devuelve una copia vieja, usá el commit fijado:
+> `https://raw.githubusercontent.com/leowyseduardo-dev/street-soccer-ojail/54089523544d2ee1810b49ddc28bf89fbf4c58e6/loadstring/ojail-hub.lua`
+
 - Keyless, un solo archivo, sin librería de UI externa.
 - UI en español: pestañas **Combate**, **Movimiento**, **Alcance**, **Bypass** y **Sistema**.
 - Botón flotante y arrastre táctil para móvil; ventana arrastrable en PC.
@@ -91,6 +94,9 @@ Script independiente: funciona con el hub cargado o con cualquier otro script de
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/street-soccer-ojail/main/loadstring/ojail-anticheat-bypass.lua"))()
 ```
+
+> Si `main` te devuelve la versión vieja con toggle, usá el commit fijado:
+> `https://raw.githubusercontent.com/leowyseduardo-dev/street-soccer-ojail/54089523544d2ee1810b49ddc28bf89fbf4c58e6/loadstring/ojail-anticheat-bypass.lua`
 
 - Arranca **activo en el mismo tick** de ejecución: no es opt-in. El primer clamp corre antes que el primer `Heartbeat`; los hooks de remotos se instalan en el mismo tick si `BallRemotes` ya existe.
 - Píldora arrastrable abajo a la izquierda: **BYPASS AC · ACTIVO / SEGURO**. No hay toggle ni tecla de activación; solo muestra el estado.
