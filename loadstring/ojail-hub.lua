@@ -185,6 +185,10 @@ if type(isfile) == "function" and type(readfile) == "function" then
 	end
 end
 
+-- El bypass no es opt-in: si el jugador entra con flags acumulados
+-- no hay tiempo para activar un toggle antes del primer snapshot.
+cfg["system.bypass"] = true
+
 local dirtyAt = 0
 local function saveConfig()
 	if type(writefile) == "function" then
@@ -3812,8 +3816,10 @@ cleanup = function()
 	end
 end
 
--- main loop
+-- main loop: primer clamp antes del primer Heartbeat
 local slowAccumulator = 0
+updateMovement()
+updateGovernor(1 / 60)
 table.insert(connections, RunService.Heartbeat:Connect(function(deltaTime)
 	if not active then
 		return

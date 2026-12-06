@@ -226,6 +226,9 @@ local function governorTick(dt)
 	end
 end
 
+-- Primer clamp antes de que el usuario toque nada.
+governorTick(1 / 60)
+
 -- ------------------------------------------------------------
 -- Límite de remotos (opcional, depende del executor)
 -- ------------------------------------------------------------
@@ -265,14 +268,25 @@ local function installRemoteLimit(remote, interval)
 	end
 end
 
-task.spawn(function()
-	local folder = ReplicatedStorage:WaitForChild("BallRemotes", 15)
-	if destroyed or not folder then
-		return
-	end
+local function installRemoteSet(folder)
 	installRemoteLimit(folder:FindFirstChild("Shoot"), CONFIG.remoteLimits.Shoot)
 	installRemoteLimit(folder:FindFirstChild("Sprint"), CONFIG.remoteLimits.Sprint)
-end)
+end
+
+-- Si el juego ya cargó, los hooks quedan puestos en el mismo tick.
+-- Si no, el gobernador ya está activo y los hooks entran al aparecer.
+local existingFolder = ReplicatedStorage:FindFirstChild("BallRemotes")
+if existingFolder then
+	installRemoteSet(existingFolder)
+else
+	task.spawn(function()
+		local folder = ReplicatedStorage:WaitForChild("BallRemotes", 15)
+		if destroyed or not folder then
+			return
+		end
+		installRemoteSet(folder)
+	end)
+end
 
 -- ------------------------------------------------------------
 -- Interfaz: clic para alternar, arrastrar para mover
