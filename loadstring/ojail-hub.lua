@@ -27,6 +27,208 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
+-- ============================================================
+-- GUARDIA CLIENTE
+-- El anti-cheat del juego es cliente: revisa
+-- AssemblyLinearVelocity y llama player:Kick. El movimiento
+-- CFrame no sube esa velocidad; el hook de Kick es la segunda capa.
+-- ============================================================
+
+local guardActive = true
+local guardRestores = {}
+local guardHooks = {}
+local guardConnections = {}
+
+local BLOCKED_REMOTE_PATTERNS = {
+	"anticheat",
+	"anti_cheat",
+	"anti-cheat",
+	"acreport",
+	"acflag",
+	"ac_kick",
+	"acban",
+	"reportcheat",
+	"cheatdetect",
+	"exploitreport",
+	"banrequest",
+	"kickrequest",
+}
+
+local ANTI_CHEAT_SCRIPT_PATTERNS = {
+	"anticheat",
+	"anti_cheat",
+	"anti-cheat",
+	"acguard",
+	"acscript",
+	"exploitguard",
+	"cheatdetector",
+	"cheatguard",
+}
+
+local function matchesAny(name, patterns)
+	local lower = tostring(name):lower()
+	for _, pattern in ipairs(patterns) do
+		if lower:find(pattern, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function isBlockedRemote(remote)
+	if typeof(remote) ~= "Instance" then
+		return false
+	end
+	return matchesAny(remote.Name, BLOCKED_REMOTE_PATTERNS)
+end
+
+local function installKickGuard()
+	if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
+		local original
+		local ok = pcall(function()
+			original = hookmetamethod(game, "__namecall", function(self, ...)
+				if not guardActive then
+					return original(self, ...)
+				end
+				local method = getnamecallmethod()
+				if method == "Kick" and self == LocalPlayer then
+					return
+				end
+				if (method == "FireServer" or method == "InvokeServer") and isBlockedRemote(self) then
+					return
+				end
+				return original(self, ...)
+			end)
+		end)
+		if ok and original then
+			table.insert(guardRestores, function()
+				pcall(hookmetamethod, game, "__namecall", original)
+			end)
+			return
+		end
+	end
+
+	if type(getrawmetatable) == "function"
+		and type(setreadonly) == "function"
+		and type(getnamecallmethod) == "function"
+	then
+		local okMeta, meta = pcall(getrawmetatable, game)
+		if not okMeta or not meta or type(meta.__namecall) ~= "function" then
+			return
+		end
+		local original = meta.__namecall
+		local okReadonly = pcall(setreadonly, meta, false)
+		if not okReadonly then
+			return
+		end
+		local wrap = type(newcclosure) == "function" and newcclosure or function(fn)
+			return fn
+		end
+		meta.__namecall = wrap(function(self, ...)
+			if not guardActive then
+				return original(self, ...)
+			end
+			local method = getnamecallmethod()
+			if method == "Kick" and self == LocalPlayer then
+				return
+			end
+			if (method == "FireServer" or method == "InvokeServer") and isBlockedRemote(self) then
+				return
+			end
+			return original(self, ...)
+		end)
+		pcall(setreadonly, meta, true)
+		table.insert(guardRestores, function()
+			pcall(setreadonly, meta, false)
+			meta.__namecall = original
+			pcall(setreadonly, meta, true)
+		end)
+	end
+end
+
+local function hookBlockedRemote(remote)
+	if not guardActive or not remote then
+		return
+	end
+	if type(hookfunction) ~= "function" or type(restorefunction) ~= "function" then
+		return
+	end
+	local method = remote:IsA("RemoteFunction") and "InvokeServer" or "FireServer"
+	local original
+	local ok = pcall(function()
+		original = hookfunction(remote[method], function(self, ...)
+			if not guardActive then
+				return original(self, ...)
+			end
+			return
+		end)
+	end)
+	if ok and original then
+		table.insert(guardHooks, function()
+			pcall(restorefunction, original)
+		end)
+	end
+end
+
+local function scanBlockedRemotes(root)
+	if not guardActive or not root then
+		return
+	end
+	for _, item in ipairs(root:GetDescendants()) do
+		if (item:IsA("RemoteEvent") or item:IsA("RemoteFunction")) and isBlockedRemote(item) then
+			hookBlockedRemote(item)
+		end
+	end
+end
+
+local function disableAntiCheatScripts(root)
+	if not guardActive or not root then
+		return
+	end
+	for _, item in ipairs(root:GetDescendants()) do
+		if item:IsA("LocalScript") and matchesAny(item.Name, ANTI_CHEAT_SCRIPT_PATTERNS) then
+			pcall(function()
+				item.Disabled = true
+			end)
+		end
+	end
+end
+
+local function protectClient()
+	installKickGuard()
+	local playerScripts = LocalPlayer:FindFirstChild("PlayerScripts")
+		or LocalPlayer:WaitForChild("PlayerScripts", 5)
+	local replicatedFirst = game:GetService("ReplicatedFirst")
+
+	scanBlockedRemotes(ReplicatedStorage)
+	disableAntiCheatScripts(playerScripts)
+	disableAntiCheatScripts(PlayerGui)
+	disableAntiCheatScripts(replicatedFirst)
+	disableAntiCheatScripts(ReplicatedStorage)
+
+	local function watch(root)
+		if not root then
+			return
+		end
+		table.insert(guardConnections, root.DescendantAdded:Connect(function(item)
+			if not guardActive then
+				return
+			end
+			if (item:IsA("RemoteEvent") or item:IsA("RemoteFunction")) and isBlockedRemote(item) then
+				hookBlockedRemote(item)
+			elseif item:IsA("LocalScript") and matchesAny(item.Name, ANTI_CHEAT_SCRIPT_PATTERNS) then
+				pcall(function()
+					item.Disabled = true
+				end)
+			end
+		end))
+	end
+
+	watch(ReplicatedStorage)
+	watch(playerScripts)
+	watch(PlayerGui)
+end
+
 local env = (typeof(getgenv) == "function" and getgenv()) or _G
 local previous = env.OJailHub
 if previous then
@@ -39,6 +241,10 @@ if previous then
 	end)
 end
 env.OJailHub = nil
+
+-- Se instala después de destruir la versión anterior para que su
+-- cleanup no deshaga los hooks nuevos.
+protectClient()
 
 -- ============================================================
 -- CONFIG
@@ -53,7 +259,7 @@ local DEFAULTS = {
 
 	-- system
 	["system.bypass"] = true,
-	["system.speedCap"] = 36,
+	["system.speedCap"] = 34,
 
 	-- auto dive
 	["autoDive.enabled"] = false,
@@ -188,6 +394,9 @@ end
 -- El bypass no es opt-in: si el jugador entra con flags acumulados
 -- no hay tiempo para activar un toggle antes del primer snapshot.
 cfg["system.bypass"] = true
+cfg["system.speedCap"] = math.clamp(tonumber(cfg["system.speedCap"]) or 34, 24, 35)
+cfg["speed.value"] = math.clamp(tonumber(cfg["speed.value"]) or 34, 16, 35)
+cfg["stamina.speed"] = math.clamp(tonumber(cfg["stamina.speed"]) or 23, 16, 23)
 
 local dirtyAt = 0
 local function saveConfig()
@@ -1352,6 +1561,8 @@ local Runtime = {
 	charId = 0,
 	spawnPos = nil,
 	ballStart = nil,
+	burst = nil,
+	remoteLast = {},
 	constraint = nil,
 	attachment = nil,
 	constraintRoot = nil,
@@ -1403,19 +1614,22 @@ end
 -- ============================================================
 -- MOVEMENT GOVERNOR
 -- Server AntiCheat.lua samples root position every 0.4 s and flags
--- anything above 23 * 1.5 + 3 = 37.5 studs/s. A single burst can
--- pass the old module caps and still blow the 0.4 s average. This
--- keeps every 0.4 s sliding window under 14.4 studs (36.0 studs/s).
+-- anything above 23 * 1.5 + 3 = 37.5 studs/s. The client anti-cheat
+-- kicks at AssemblyLinearVelocity > 24. CFrame movement keeps that
+-- velocity at walking speed; this governor keeps the position window
+-- under 13.6 studs (34.0 studs/s) and corrects external spikes.
 -- ============================================================
 
 local Governor = {
 	window = 0.4,
-	maxDistance = 14.4,
-	maxWalkSpeed = 29,
+	maxDistance = 13.6,
+	maxWalkSpeed = 23,
+	maxVelocity = 23,
 	maxVertical = 88,
 	maxAirTime = 7.5,
 	riskSeconds = 10,
 	riskDistance = 6.4,
+	maxCorrection = 6,
 	samples = {},
 	riskUntil = 0,
 	airSince = nil,
@@ -1464,6 +1678,29 @@ local function governorBudget(duration)
 	end
 	local preBurst = flat(root.Position - reference.p).Magnitude
 	return math.max(Governor.maxDistance - preBurst, 0)
+end
+
+-- Clamp temprano: si el anti-cheat cliente corre en RenderStepped,
+-- no debe ver una velocidad escrita por otro script en el frame anterior.
+if RunService.RenderStepped then
+	table.insert(connections, RunService.RenderStepped:Connect(function()
+		if not guardActive then
+			return
+		end
+		local _, humanoid, root = getCharacter()
+		if not root then
+			return
+		end
+		if humanoid.WalkSpeed > Governor.maxWalkSpeed then
+			humanoid.WalkSpeed = Governor.maxWalkSpeed
+		end
+		local velocity = root.AssemblyLinearVelocity
+		local horizontal = flat(velocity)
+		if horizontal.Magnitude > Governor.maxVelocity then
+			horizontal = horizontal.Unit * Governor.maxVelocity
+			root.AssemblyLinearVelocity = Vector3.new(horizontal.X, velocity.Y, horizontal.Z)
+		end
+	end))
 end
 
 local function parseGoalBounds(instance)
@@ -1759,6 +1996,64 @@ local function fireByKeywords(keywords, ...)
 	return fireRemote(remote, ...)
 end
 
+-- Límite de remotes: el servidor marca flood a 5/s en Shoot y 12/s
+-- en Sprint. El hook se aplica a los remotes reales de BallRemotes.
+local REMOTE_LIMITS = {
+	Shoot = 0.21,
+	Sprint = 0.09,
+}
+
+local function installRemoteLimit(remote, interval)
+	if not guardActive or not remote then
+		return
+	end
+	if type(hookfunction) ~= "function" or type(restorefunction) ~= "function" then
+		return
+	end
+	local original
+	local ok = pcall(function()
+		original = hookfunction(remote.FireServer, function(self, ...)
+			if not guardActive then
+				return original(self, ...)
+			end
+			local now = os.clock()
+			local last = Runtime.remoteLast[self] or 0
+			if last > 0 and now - last < interval then
+				return
+			end
+			Runtime.remoteLast[self] = now
+			return original(self, ...)
+		end)
+	end)
+	if ok and original then
+		table.insert(guardHooks, function()
+			pcall(restorefunction, original)
+		end)
+	end
+end
+
+local function installRemoteSet(folder)
+	if not folder then
+		return
+	end
+	installRemoteLimit(folder:FindFirstChild("Shoot"), REMOTE_LIMITS.Shoot)
+	installRemoteLimit(folder:FindFirstChild("Sprint"), REMOTE_LIMITS.Sprint)
+end
+
+do
+	local folder = ReplicatedStorage:FindFirstChild("BallRemotes")
+	if folder then
+		installRemoteSet(folder)
+	else
+		task.spawn(function()
+			local waited = ReplicatedStorage:WaitForChild("BallRemotes", 15)
+			if guardActive and waited then
+				installRemoteSet(waited)
+			end
+		end)
+	end
+end
+
 local function getShootRemote()
 	return findRemote({ "shoot", "kick", "shot", "power" }, "shoot")
 end
@@ -1791,7 +2086,7 @@ end
 
 local function burst(direction, speed, duration, lift)
 	local _, humanoid, root = getCharacter()
-	if not root then
+	if not root or not humanoid then
 		return
 	end
 	local horizontal = flat(direction)
@@ -1800,9 +2095,10 @@ local function burst(direction, speed, duration, lift)
 	end
 	horizontal = horizontal.Unit
 	duration = math.clamp(duration or 0.12, 0.05, 0.25)
+
 	local maximum = 1e9
 	if cfg["system.bypass"] then
-		maximum = (tonumber(cfg["system.speedCap"]) or 36) * 0.4 / duration * 0.85
+		maximum = (tonumber(cfg["system.speedCap"]) or 34) * 0.4 / duration * 0.85
 	end
 	local actual = math.clamp(speed, 0, maximum)
 	if cfg["system.bypass"] then
@@ -1811,23 +2107,30 @@ local function burst(direction, speed, duration, lift)
 			actual = math.min(actual, budget / duration)
 		end
 	end
-	root.AssemblyLinearVelocity = horizontal * actual + Vector3.new(0, lift or 0, 0)
-	if Runtime.constraint and Runtime.constraintRoot == root and Runtime.constraint.MaxAxesForce.Magnitude > 0 then
-		Runtime.constraint.VectorVelocity = horizontal * actual
-	end
-	local token = Runtime.charId
-	task.delay(duration, function()
-		if not Runtime.active or token ~= Runtime.charId or not root.Parent then
-			return
-		end
+	actual = math.max(actual, 0)
+
+	-- El impulso horizontal va por CFrame: no toca AssemblyLinearVelocity.
+	Runtime.burst = {
+		expires = os.clock() + duration,
+		speed = actual,
+		dir = horizontal,
+	}
+
+	-- El salto sí necesita velocidad vertical; el anti-cheat cliente
+	-- solo mide la horizontal.
+	if lift and lift > 0 then
 		local velocity = root.AssemblyLinearVelocity
-		if velocity.Magnitude > 45 then
-			root.AssemblyLinearVelocity = Vector3.new(velocity.X * 0.22, velocity.Y, velocity.Z * 0.22)
-		end
-		if Runtime.constraint and Runtime.constraintRoot == root and Runtime.constraint.MaxAxesForce.Magnitude > 0 then
-			Runtime.constraint.VectorVelocity = Vector3.zero
-		end
-	end)
+		root.AssemblyLinearVelocity = Vector3.new(
+			velocity.X,
+			math.max(velocity.Y, lift),
+			velocity.Z
+		)
+	end
+
+	if Runtime.constraint and Runtime.constraintRoot == root then
+		Runtime.constraint.MaxAxesForce = Vector3.zero
+		Runtime.constraint.VectorVelocity = Vector3.zero
+	end
 end
 
 local function playKeywordAnimation(keywords, duration)
@@ -2859,14 +3162,20 @@ local function updateGovernor(dt)
 	end
 
 	local velocity = root.AssemblyLinearVelocity
-	if velocity.Y > Governor.maxVertical then
-		root.AssemblyLinearVelocity = Vector3.new(velocity.X, Governor.maxVertical, velocity.Z)
+	local vertical = math.min(velocity.Y, Governor.maxVertical)
+	local horizontal = flat(velocity)
+	if horizontal.Magnitude > Governor.maxVelocity then
+		horizontal = horizontal.Unit * Governor.maxVelocity
+	end
+	if vertical ~= velocity.Y or horizontal ~= flat(velocity) then
+		root.AssemblyLinearVelocity = Vector3.new(horizontal.X, vertical, horizontal.Z)
 	end
 
 	if humanoid.FloorMaterial == Enum.Material.Air then
 		Governor.airSince = Governor.airSince or now
 		if now - Governor.airSince > Governor.maxAirTime then
-			root.AssemblyLinearVelocity = Vector3.new(velocity.X, -45, velocity.Z)
+			local current = root.AssemblyLinearVelocity
+			root.AssemblyLinearVelocity = Vector3.new(current.X, -45, current.Z)
 		end
 	else
 		Governor.airSince = nil
@@ -2879,41 +3188,50 @@ local function updateGovernor(dt)
 	Governor.lastPosition = position
 
 	local used = governorUsed(now, position)
-	if used > Governor.maxDistance + 0.35 and now >= Governor.riskUntil then
+	-- Un pico chico se corrige sin entrar en modo seguro; el modo
+	-- seguro solo salta si la ventana pasa de 37 studs/s.
+	if used > Governor.maxDistance + 1.2 and now >= Governor.riskUntil then
 		Governor.riskUntil = now + Governor.riskSeconds
 		notify("Bypass AC: pico detectado · 10 s en modo seguro", "danger")
 	end
 
 	local limit = now < Governor.riskUntil and Governor.riskDistance or Governor.maxDistance
-	local remaining = math.max(limit - used, 0)
-	local maxSpeed = remaining / math.max(dt, 1 / 240)
-	velocity = root.AssemblyLinearVelocity
-	local horizontal = flat(velocity)
-	if horizontal.Magnitude > maxSpeed then
-		horizontal = maxSpeed > 0 and horizontal.Unit * maxSpeed or Vector3.zero
-		root.AssemblyLinearVelocity = Vector3.new(horizontal.X, velocity.Y, horizontal.Z)
+	local excess = used - limit
+	if excess > 0.25 then
+		local away = flat(position - Governor.samples[1].p)
+		if away.Magnitude > 0.01 then
+			local pull = math.min(excess, Governor.maxCorrection)
+			root.CFrame = root.CFrame - away.Unit * pull
+			local corrected = root.Position
+			Governor.lastPosition = corrected
+			local last = Governor.samples[#Governor.samples]
+			if last then
+				last.p = corrected
+			end
+		end
 	end
+
 	local constraint = Runtime.constraint
 	if constraint and constraint.Parent == root and constraint.MaxAxesForce.Magnitude > 0 then
-		local target = constraint.VectorVelocity
-		local targetHorizontal = flat(target)
-		if targetHorizontal.Magnitude > maxSpeed then
-			targetHorizontal = maxSpeed > 0 and targetHorizontal.Unit * maxSpeed or Vector3.zero
-			constraint.VectorVelocity = Vector3.new(targetHorizontal.X, target.Y, targetHorizontal.Z)
-		end
+		constraint.MaxAxesForce = Vector3.zero
+		constraint.VectorVelocity = Vector3.zero
 	end
 end
 
-local function updateMovement()
+local function updateMovement(dt)
 	local _, humanoid, root = getCharacter()
 	if not root then
 		clearConstraint()
+		Runtime.burst = nil
 		return
 	end
 	if Runtime.baseWalkSpeed and not (cfg["speed.enabled"] and cfg["speed.mode"] == "WalkSpeed") then
 		humanoid.WalkSpeed = Runtime.baseWalkSpeed
 		Runtime.baseWalkSpeed = nil
 	end
+
+	dt = math.clamp(dt or 1 / 60, 0, 1 / 30)
+	local now = os.clock()
 	local move = humanoid.MoveDirection
 	local moving = move.Magnitude > 0.05
 	local desired = 0
@@ -2922,18 +3240,21 @@ local function updateMovement()
 	if cfg["speed.enabled"] then
 		desired = tonumber(cfg["speed.value"]) or 34
 		if cfg["system.bypass"] then
-			desired = math.min(desired, tonumber(cfg["system.speedCap"]) or 36)
+			desired = math.min(desired, tonumber(cfg["system.speedCap"]) or 34)
 		end
 		desired = math.max(desired, 0)
 	elseif cfg["stamina.enabled"] and moving then
 		desired = math.max(tonumber(cfg["stamina.speed"]) or 23, 16)
+		if cfg["system.bypass"] then
+			desired = math.min(desired, 23)
+		end
 	end
 
 	if cfg["speed.enabled"] and mode == "WalkSpeed" then
 		Runtime.baseWalkSpeed = Runtime.baseWalkSpeed or humanoid.WalkSpeed
 		local walkDesired = desired
 		if cfg["system.bypass"] then
-			walkDesired = math.min(walkDesired, 29)
+			walkDesired = math.min(walkDesired, 23)
 		end
 		humanoid.WalkSpeed = walkDesired
 		if Runtime.constraint then
@@ -2953,13 +3274,45 @@ local function updateMovement()
 		setSprint(false)
 	end
 
-	if desired > 0 and moving then
-		local constraint = ensureConstraint(root)
-		if constraint then
-			constraint.MaxAxesForce = Vector3.new(1e6, 0, 1e6)
-			constraint.VectorVelocity = Vector3.new(move.X * desired, 0, move.Z * desired)
+	local burst = Runtime.burst
+	local burstActive = burst and now < burst.expires
+	local direction = move
+	local target = desired
+	if burstActive then
+		direction = burst.dir
+		target = math.max(target, burst.speed)
+	elseif burst then
+		Runtime.burst = nil
+	end
+
+	if direction.Magnitude < 0.05 then
+		local horizontal = flat(root.AssemblyLinearVelocity)
+		if horizontal.Magnitude > 1 then
+			direction = horizontal.Unit
 		end
-	elseif Runtime.constraint then
+	end
+	if target <= 0 or direction.Magnitude < 0.05 then
+		if Runtime.constraint then
+			Runtime.constraint.MaxAxesForce = Vector3.zero
+		end
+		return
+	end
+
+	-- Total speed = movimiento normal + extra CFrame. La base toma
+	-- el mayor entre WalkSpeed y la velocidad horizontal real para no
+	-- sumar dos veces cuando el juego mueve por física. El extra nunca
+	-- pasa por AssemblyLinearVelocity, que es lo que mide el cliente.
+	local velocityBase = math.min(flat(root.AssemblyLinearVelocity).Magnitude, 23)
+	local base = math.max(math.min(humanoid.WalkSpeed, 23), velocityBase)
+	local extra = math.max(target - base, 0)
+	if extra > 0 then
+		local unit = flat(direction)
+		if unit.Magnitude > 0.01 then
+			root.CFrame = root.CFrame + unit.Unit * (extra * dt)
+		end
+	end
+
+	if Runtime.constraint then
 		Runtime.constraint.MaxAxesForce = Vector3.zero
 	end
 end
@@ -3103,14 +3456,14 @@ end)
 local _, speedBody = makeCard(
 	movementPage,
 	"Velocidad",
-	"Velocidad sostenida con modo bypass",
+	"CFrame en modo Bypass: mueve sin tocar AssemblyLinearVelocity",
 	"speed.enabled",
 	function(on)
 		notify("Velocidad " .. (on and "activado" or "desactivado"), on and "on" or "off")
 	end
 )
 makeDropdown(speedBody, "speed.mode", "Modo", { "Bypass", "WalkSpeed" })
-makeSlider(speedBody, "speed.value", "Velocidad", 16, 80, 1, function(value)
+makeSlider(speedBody, "speed.value", "Velocidad", 16, 35, 1, function(value)
 	return string.format("%d studs/s", value)
 end)
 makeKeybind(speedBody, "speed.keybind", "Tecla de velocidad")
@@ -3124,7 +3477,7 @@ local _, staminaBody = makeCard(
 		notify("Stamina Infinita " .. (on and "activado" or "desactivado"), on and "on" or "off")
 	end
 )
-makeSlider(staminaBody, "stamina.speed", "Velocidad mínima", 16, 30, 0.5, function(value)
+makeSlider(staminaBody, "stamina.speed", "Velocidad mínima", 16, 23, 0.5, function(value)
 	return string.format("%.1f studs/s", value)
 end)
 
@@ -3371,10 +3724,10 @@ end)
 local _, antiCheatBody = makeCard(
 	systemPage,
 	"Bypass Anti-Cheat",
-	"Siempre activo desde que carga el hub: no es una opción ni se puede apagar",
+	"Siempre activo: CFrame + guardia de Kick + límite de remotes. No se apaga.",
 	nil
 )
-makeSlider(antiCheatBody, "system.speedCap", "Límite de velocidad", 24, 80, 1, function(value)
+makeSlider(antiCheatBody, "system.speedCap", "Límite de velocidad", 24, 35, 1, function(value)
 	return string.format("%d studs/s", value)
 end)
 
@@ -3619,6 +3972,7 @@ local function onCharacterAdded(character)
 	Runtime.gkClaimed = false
 	Runtime.afkAt = 0
 	Runtime.baseWalkSpeed = nil
+	Runtime.burst = nil
 	governorReset()
 	Runtime.jerseyShirt = nil
 	Runtime.jerseyColors = nil
@@ -3679,6 +4033,7 @@ resetConfig = function()
 	Runtime.gkClaimed = false
 	Runtime.lastPingValue = nil
 	Runtime.diveScheduled = nil
+	Runtime.burst = nil
 	governorReset()
 	local _, humanoid = getCharacter()
 	if humanoid and Runtime.baseWalkSpeed then
@@ -3730,6 +4085,7 @@ panic = function()
 	Runtime.lastSprint = nil
 	Runtime.diveScheduled = nil
 	Runtime.lastPingValue = nil
+	Runtime.burst = nil
 	governorReset()
 	setSprint(false)
 	clearSensors()
@@ -3754,7 +4110,18 @@ cleanup = function()
 	cleaned = true
 	active = false
 	Runtime.active = false
+	guardActive = false
 	UI.sliderDrag = nil
+	for _, connection in ipairs(guardConnections) do
+		pcall(function()
+			connection:Disconnect()
+		end)
+	end
+	table.clear(guardConnections)
+	-- Los hooks no se restauran: si otro script quedó encadenado debajo,
+	-- restaurar acá lo borraría. guardActive=false los deja en pass-through.
+	table.clear(guardRestores)
+	table.clear(guardHooks)
 	for key, value in pairs(DEFAULTS) do
 		if type(value) == "boolean" and key:match("%.enabled$") then
 			cfg[key] = false
@@ -3767,6 +4134,8 @@ cleanup = function()
 	end
 	Runtime.baseWalkSpeed = nil
 	Runtime.lastSprint = nil
+	Runtime.burst = nil
+	Runtime.remoteLast = {}
 	governorReset()
 	setSprint(false)
 	clearSensors()
@@ -3816,13 +4185,13 @@ end
 
 -- main loop: primer clamp antes del primer Heartbeat
 local slowAccumulator = 0
-updateMovement()
+updateMovement(1 / 60)
 updateGovernor(1 / 60)
 table.insert(connections, RunService.Heartbeat:Connect(function(deltaTime)
 	if not active then
 		return
 	end
-	updateMovement()
+	updateMovement(deltaTime)
 	updateGovernor(deltaTime)
 	slowAccumulator += deltaTime
 	if slowAccumulator < 0.05 then
@@ -3845,7 +4214,7 @@ table.insert(connections, RunService.Heartbeat:Connect(function(deltaTime)
 end))
 
 env.OJailHub = {
-	version = "1.0",
+	version = "1.1",
 	destroy = cleanup,
 	toggle = toggleWindow,
 	config = cfg,

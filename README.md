@@ -45,7 +45,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/str
 | Auto Regate | conduce el balón hacia el arco rival |
 | Auto Disparo | potencia automática, curva, lado de ataque y animación |
 | Auto Arquero | se posiciona bajo el arco y guarda solo |
-| Velocidad | 34 studs/s por defecto, modo Bypass o WalkSpeed |
+| Velocidad | 34 studs/s por defecto, CFrame en modo Bypass o WalkSpeed |
 | Stamina Infinita | mantiene el ritmo de sprint sin barra |
 | Impulso de Entrada | multiplica el impulso de las entradas |
 | Impulso de Estirada | multiplica el impulso de las estiradas |
@@ -58,20 +58,21 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/str
 | Cambia Camiseta | camiseta y color personalizados |
 | Simula Ping | muestra y empuja un ping falso |
 | Bypass de Gamepass | activa los tres bypass de una vez |
-| Bypass Anti-Cheat | gobernador de 0.4 s: recorta picos de velocidad, vuelo y WalkSpeed |
+| Bypass Anti-Cheat | CFrame + guardia de Kick + ventana de 0.4 s + límite de remotes; siempre activo |
 
 ### Límites alineados con el anti-cheat
 
-El servidor permite `SprintSpeed 23 × SpeedTolerance 1.5 + SpeedMargin 3 = 37.5 studs/s` y marca `WalkSpeed > 30`.
+El servidor permite `SprintSpeed 23 × SpeedTolerance 1.5 + SpeedMargin 3 = 37.5 studs/s` y marca `WalkSpeed > 30`. El anti-cheat cliente del juego (DevForum del desarrollador) calcula `MAX = velocidad_base × 1.5 = 24` y llama `player:Kick("Speedhacks")` si la velocidad horizontal de `AssemblyLinearVelocity` supera ese valor. Por eso el bypass anterior fallaba: subía la velocidad por física y el cliente lo veía.
 
 - El módulo Bypass Anti-Cheat arranca **activo** al cargar el hub, aunque el JSON guardado lo tenga apagado; aplica un primer clamp antes del primer `Heartbeat` y no se puede apagar desde la UI.
-- Gobernador de movimiento: ventana deslizante de **0.4 s**, máximo **14.4 studs** por ventana (~36.0 studs/s).
-- Tope de velocidad por defecto: **34 studs/s**; el gobernador manda aunque subas el slider.
-- Modo WalkSpeed con bypass: clampeado a **29**.
-- Impulsos de entrada/estirada: el gobernador descuenta el presupuesto de la ventana antes de aplicar el impulso; si no entra, lo recorta.
-- Si un pico externo rompe el presupuesto: **modo seguro de 10 s** a 16 studs/s para que expiren los flags.
+- La velocidad sostenida va por **CFrame**: agrega desplazamiento al `HumanoidRootPart` sin inflar `AssemblyLinearVelocity`. El cliente sigue viendo velocidad de caminata/sprint normal.
+- `WalkSpeed` y la velocidad horizontal real quedan clavados a **23** (por debajo del umbral cliente de 24). La UI no permite pasar de **35 studs/s**; el valor seguro por defecto es **34**.
+- Gobernador de posición: ventana deslizante de **0.4 s**, máximo **13.6 studs** por ventana (34.0 studs/s, con margen contra los 37.5 del servidor).
+- Impulsos de entrada/estirada: también van por **CFrame**; el gobernador descuenta el presupuesto de la ventana antes de aplicarlos y recorta el excedente.
+- Si un script externo rompe la ventana: corrección de posición inmediata (hasta 6 studs por frame). Si el pico pasa de 37 studs/s: **modo seguro de 10 s** a 16 studs/s para que expiren los flags.
 - Velocidad vertical clampeada a **88**; aterrizaje forzado después de **7.5 s** en el aire.
-- Disparo global limitado a ~4.5 llamadas/s (`RemoteLimits.Shoot = 5`).
+- Guardia cliente: hook de `LocalPlayer:Kick` (si el ejecutor soporta `hookmetamethod` o `getrawmetatable`), bloqueo de remotes con nombres de anti-cheat y desactivación de `LocalScript` llamados `AntiCheat` / `ExploitGuard`.
+- Disparo global limitado a ~4.8 llamadas/s (`RemoteLimits.Shoot = 5` del servidor) y sprint a ~11.1/s (`RemoteLimits.Sprint = 12` del servidor).
 - El script no toca remotes de administración ni el estado del servidor: solo movimiento, cámara, UI y los remotes públicos `Shoot` / `Sprint`.
 
 ### Teclas
@@ -94,12 +95,26 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/str
 - Arranca **activo en el mismo tick** de ejecución: no es opt-in. El primer clamp corre antes que el primer `Heartbeat`; los hooks de remotos se instalan en el mismo tick si `BallRemotes` ya existe.
 - Píldora arrastrable abajo a la izquierda: **BYPASS AC · ACTIVO / SEGURO**. No hay toggle ni tecla de activación; solo muestra el estado.
 - Para quitarlo, re-ejecutá el script con una versión nueva o llamá `getgenv().OJailACBypass.destroy()`.
-- Ventana deslizante de **0.4 s** con **14.4 studs** de presupuesto (~36.0 studs/s, debajo de los 37.5 del servidor).
-- Clamp de `WalkSpeed` a **29**, velocidad vertical a **88**, aterrizaje forzado a los **7.5 s** en el aire.
-- Modo seguro de **10 s** si un pico externo rompe el presupuesto.
+- Ventana deslizante de **0.4 s** con **13.6 studs** de presupuesto (34.0 studs/s, debajo de los 37.5 del servidor).
+- Clamp de `WalkSpeed` y velocidad horizontal a **23** (umbral cliente: 24). Velocidad vertical a **88**, aterrizaje forzado a los **7.5 s** en el aire.
+- Compatible con scripts de velocidad por **CFrame**: no los frena porque no inflan `AssemblyLinearVelocity`. Si un script externo mueve por física, lo recorta a 23.
+- Si un script externo rompe la ventana, corrige la posición; si el pico pasa de 37 studs/s, entra en **modo seguro de 10 s**.
+- Guardia cliente: hook de `LocalPlayer:Kick`, bloqueo de remotes de reporte con nombres de anti-cheat y desactivación de `LocalScript` llamados `AntiCheat` / `ExploitGuard`.
 - Si el ejecutor tiene `hookfunction` y `restorefunction`: limita `Shoot` a ~4.8 llamadas/s y `Sprint` a ~11.1/s.
 - Re-ejecutar destruye la instancia anterior (`getgenv().OJailACBypass`).
 - No toca el servidor y no desbanea: evita los flags que terminan en `player:Kick`. Un ban persistente (DataStore, servicio externo) no se puede levantar desde el cliente.
+
+### Por qué el bypass anterior te baneaba
+
+El script viejo aceleraba con `AssemblyLinearVelocity` o `LinearVelocity`. Eso funcionaba contra el chequeo de posición del servidor, pero el anti-cheat **cliente** del juego mira la velocidad horizontal real: si pasa de **24**, llama `Kick("Speedhacks")` antes de que el servidor procese nada. El kick es local, por eso no importaba que el servidor permitiera 37.5.
+
+La versión nueva hace lo que Krita/Hyperion: el desplazamiento extra va por **CFrame**, que mueve el personaje sin escribir velocidad. `AssemblyLinearVelocity` queda en 16–23, por debajo del umbral. El gobernador de posición cubre el otro lado (servidor) con 34 studs/s sostenidos y ventana de 0.4 s.
+
+### Límite real: el ban persistente
+
+Ningún loadstring puede levantar un ban que ya existe en el servidor. Si la cuenta está baneada **antes** de ejecutar el script, no hay cliente que pueda correr: el juego ni siquiera te deja entrar. Si el juego live guarda bans en DataStore o en un servicio externo, se limpian desde el servidor, no desde el ejecutor.
+
+Lo que sí hace este bypass es evitar los **kicks automáticos** por velocidad, vuelo y flood de remotes. Si ya te expulsaron y podés volver a entrar, cargalo antes de moverte. Si la cuenta está bloqueada a nivel de juego, necesitás una cuenta distinta o que el dueño del juego borre el registro.
 
 ### Si ya te expulsaron
 

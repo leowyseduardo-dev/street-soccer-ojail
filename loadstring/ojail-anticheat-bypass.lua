@@ -1,13 +1,16 @@
 --[[
 	OJail Anti-Cheat Bypass — Realistic Street Soccer
 	-------------------------------------------------
-	Movimiento dentro de los límites del servidor:
-	  · 0.4 s de ventana deslizante, 14.4 studs máximo (36.0 studs/s)
-	  · WalkSpeed nunca por encima de 29
+	Protección activa desde que se ejecuta:
+	  · movimiento CFrame: no infla AssemblyLinearVelocity
+	  · WalkSpeed y velocidad horizontal clavados a 23
+	  · ventana de 0.4 s, 13.6 studs máximo (34.0 studs/s)
+	  · corrección de posición si un script externo rompe la ventana
 	  · velocidad vertical máxima 88
 	  · aterrizaje forzado después de 7.5 s en el aire
-	  · modo seguro de 10 s cuando un pico supera el presupuesto
-	  · límite de disparo y sprint si el executor permite hookfunction
+	  · bloqueo de Kick del anti-cheat cliente
+	  · bloqueo de remotes de reporte con nombre de anti-cheat
+	  · límite de disparo y sprint si el executor permite hooks
 
 	Siempre activo desde que se ejecuta: no hay que activar nada.
 	Píldora arrastrable abajo a la izquierda.
@@ -33,12 +36,14 @@ end
 
 local CONFIG = {
 	window = 0.4,
-	maxDistance = 14.4,
-	maxWalkSpeed = 29,
+	maxDistance = 13.6,
+	maxWalkSpeed = 23,
+	maxVelocity = 23,
 	maxVertical = 88,
 	maxAirTime = 7.5,
 	riskSeconds = 10,
 	riskDistance = 6.4,
+	maxCorrection = 6,
 	remoteLimits = {
 		Shoot = 0.21,
 		Sprint = 0.09,
@@ -54,7 +59,211 @@ local state = {
 
 local connections = {}
 local hooks = {}
+local restores = {}
 local destroyed = false
+
+-- ============================================================
+-- GUARDIA CLIENTE
+-- El anti-cheat del juego es cliente: revisa
+-- AssemblyLinearVelocity y llama player:Kick. El movimiento
+-- CFrame no sube esa velocidad; el hook de Kick es la segunda capa.
+-- ============================================================
+
+local BLOCKED_REMOTE_PATTERNS = {
+	"anticheat",
+	"anti_cheat",
+	"anti-cheat",
+	"acreport",
+	"acflag",
+	"ac_kick",
+	"acban",
+	"reportcheat",
+	"cheatdetect",
+	"exploitreport",
+	"banrequest",
+	"kickrequest",
+}
+
+local ANTI_CHEAT_SCRIPT_PATTERNS = {
+	"anticheat",
+	"anti_cheat",
+	"anti-cheat",
+	"acguard",
+	"acscript",
+	"exploitguard",
+	"cheatdetector",
+	"cheatguard",
+}
+
+local function matchesAny(name, patterns)
+	local lower = tostring(name):lower()
+	for _, pattern in ipairs(patterns) do
+		if lower:find(pattern, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
+local function isBlockedRemote(remote)
+	if typeof(remote) ~= "Instance" then
+		return false
+	end
+	return matchesAny(remote.Name, BLOCKED_REMOTE_PATTERNS)
+end
+
+local function installKickGuard()
+	if type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
+		local original
+		local ok = pcall(function()
+			original = hookmetamethod(game, "__namecall", function(self, ...)
+				if destroyed then
+					return original(self, ...)
+				end
+				local method = getnamecallmethod()
+				if method == "Kick" and self == LocalPlayer then
+					return
+				end
+				if (method == "FireServer" or method == "InvokeServer") and isBlockedRemote(self) then
+					return
+				end
+				return original(self, ...)
+			end)
+		end)
+		if ok and original then
+			table.insert(restores, function()
+				pcall(hookmetamethod, game, "__namecall", original)
+			end)
+			return
+		end
+	end
+
+	if type(getrawmetatable) == "function"
+		and type(setreadonly) == "function"
+		and type(getnamecallmethod) == "function"
+	then
+		local okMeta, meta = pcall(getrawmetatable, game)
+		if not okMeta or not meta or type(meta.__namecall) ~= "function" then
+			return
+		end
+		local original = meta.__namecall
+		local okReadonly = pcall(setreadonly, meta, false)
+		if not okReadonly then
+			return
+		end
+		local wrap = type(newcclosure) == "function" and newcclosure or function(fn)
+			return fn
+		end
+		meta.__namecall = wrap(function(self, ...)
+			if destroyed then
+				return original(self, ...)
+			end
+			local method = getnamecallmethod()
+			if method == "Kick" and self == LocalPlayer then
+				return
+			end
+			if (method == "FireServer" or method == "InvokeServer") and isBlockedRemote(self) then
+				return
+			end
+			return original(self, ...)
+		end)
+		pcall(setreadonly, meta, true)
+		table.insert(restores, function()
+			pcall(setreadonly, meta, false)
+			meta.__namecall = original
+			pcall(setreadonly, meta, true)
+		end)
+	end
+end
+
+local function hookBlockedRemote(remote)
+	if destroyed or not remote then
+		return
+	end
+	if type(hookfunction) ~= "function" or type(restorefunction) ~= "function" then
+		return
+	end
+	local method = remote:IsA("RemoteFunction") and "InvokeServer" or "FireServer"
+	local original
+	local ok = pcall(function()
+		original = hookfunction(remote[method], function(self, ...)
+			if destroyed then
+				return original(self, ...)
+			end
+			return
+		end)
+	end)
+	if ok and original then
+		table.insert(hooks, function()
+			pcall(restorefunction, original)
+		end)
+	end
+end
+
+local function scanBlockedRemotes(root)
+	if destroyed or not root then
+		return
+	end
+	for _, item in ipairs(root:GetDescendants()) do
+		if (item:IsA("RemoteEvent") or item:IsA("RemoteFunction")) and isBlockedRemote(item) then
+			hookBlockedRemote(item)
+		end
+	end
+end
+
+local function disableAntiCheatScripts(root)
+	if destroyed or not root then
+		return
+	end
+	for _, item in ipairs(root:GetDescendants()) do
+		if item:IsA("LocalScript") and matchesAny(item.Name, ANTI_CHEAT_SCRIPT_PATTERNS) then
+			pcall(function()
+				item.Disabled = true
+			end)
+		end
+	end
+end
+
+local function protectClient()
+	installKickGuard()
+	local playerScripts = LocalPlayer:FindFirstChild("PlayerScripts")
+		or LocalPlayer:WaitForChild("PlayerScripts", 5)
+	local replicatedFirst = game:GetService("ReplicatedFirst")
+
+	scanBlockedRemotes(ReplicatedStorage)
+	disableAntiCheatScripts(playerScripts)
+	disableAntiCheatScripts(PlayerGui)
+	disableAntiCheatScripts(replicatedFirst)
+	disableAntiCheatScripts(ReplicatedStorage)
+
+	local function watch(root)
+		if not root then
+			return
+		end
+		table.insert(connections, root.DescendantAdded:Connect(function(item)
+			if destroyed then
+				return
+			end
+			if (item:IsA("RemoteEvent") or item:IsA("RemoteFunction")) and isBlockedRemote(item) then
+				hookBlockedRemote(item)
+			elseif item:IsA("LocalScript") and matchesAny(item.Name, ANTI_CHEAT_SCRIPT_PATTERNS) then
+				pcall(function()
+					item.Disabled = true
+				end)
+			end
+		end))
+	end
+
+	watch(ReplicatedStorage)
+	watch(playerScripts)
+	watch(PlayerGui)
+end
+
+protectClient()
+
+-- ============================================================
+-- ESTADO DEL PERSONAJE
+-- ============================================================
 
 local function getCharacter()
 	local character = LocalPlayer.Character
@@ -79,9 +288,9 @@ local function resetState()
 	state.lastPosition = nil
 end
 
--- ------------------------------------------------------------
+-- ============================================================
 -- HUD
--- ------------------------------------------------------------
+-- ============================================================
 
 local COLORS = {
 	on = {
@@ -144,9 +353,9 @@ local function refreshStatus()
 	end
 end
 
--- ------------------------------------------------------------
--- Gobernador de movimiento
--- ------------------------------------------------------------
+-- ============================================================
+-- GOBERNADOR
+-- ============================================================
 
 local function governorTick(dt)
 	local _, humanoid, root = getCharacter()
@@ -161,8 +370,13 @@ local function governorTick(dt)
 	end
 
 	local velocity = root.AssemblyLinearVelocity
-	if velocity.Y > CONFIG.maxVertical then
-		root.AssemblyLinearVelocity = Vector3.new(velocity.X, CONFIG.maxVertical, velocity.Z)
+	local vertical = math.min(velocity.Y, CONFIG.maxVertical)
+	local horizontal = flat(velocity)
+	if horizontal.Magnitude > CONFIG.maxVelocity then
+		horizontal = horizontal.Unit * CONFIG.maxVelocity
+	end
+	if vertical ~= velocity.Y or horizontal ~= flat(velocity) then
+		root.AssemblyLinearVelocity = Vector3.new(horizontal.X, vertical, horizontal.Z)
 	end
 
 	if humanoid.FloorMaterial == Enum.Material.Air then
@@ -188,39 +402,44 @@ local function governorTick(dt)
 	end
 
 	local used = flat(position - samples[1].p).Magnitude
-	if used > CONFIG.maxDistance + 0.35 and now >= state.riskUntil then
+	-- Un pico chico se corrige sin entrar en modo seguro; el modo
+	-- seguro solo salta si la ventana pasa de 37 studs/s.
+	if used > CONFIG.maxDistance + 1.2 and now >= state.riskUntil then
 		state.riskUntil = now + CONFIG.riskSeconds
 	end
 
 	local limit = now < state.riskUntil and CONFIG.riskDistance or CONFIG.maxDistance
-	local remaining = math.max(limit - used, 0)
-	local maxSpeed = remaining / math.max(dt, 1 / 240)
-	velocity = root.AssemblyLinearVelocity
-	local horizontal = flat(velocity)
-	if horizontal.Magnitude > maxSpeed then
-		horizontal = maxSpeed > 0 and horizontal.Unit * maxSpeed or Vector3.zero
-		root.AssemblyLinearVelocity = Vector3.new(horizontal.X, velocity.Y, horizontal.Z)
+	local excess = used - limit
+	if excess > 0.25 then
+		local away = flat(position - samples[1].p)
+		if away.Magnitude > 0.01 then
+			local pull = math.min(excess, CONFIG.maxCorrection)
+			root.CFrame = root.CFrame - away.Unit * pull
+			local corrected = root.Position
+			state.lastPosition = corrected
+			local last = samples[#samples]
+			if last then
+				last.p = corrected
+			end
+		end
 	end
 
-	-- Compatibilidad con el hub: su LinearVelocity puede reponer la
-	-- velocidad objetivo después de este Heartbeat.
+	-- Compatibilidad con versiones viejas del hub que usan LinearVelocity.
 	local constraint = root:FindFirstChild("OJailMove")
 	if constraint and constraint:IsA("LinearVelocity") and constraint.MaxAxesForce.Magnitude > 0 then
-		local target = constraint.VectorVelocity
-		local targetHorizontal = flat(target)
-		if targetHorizontal.Magnitude > maxSpeed then
-			targetHorizontal = maxSpeed > 0 and targetHorizontal.Unit * maxSpeed or Vector3.zero
-			constraint.VectorVelocity = Vector3.new(targetHorizontal.X, target.Y, targetHorizontal.Z)
+		local target = flat(constraint.VectorVelocity)
+		if target.Magnitude > CONFIG.maxVelocity then
+			constraint.VectorVelocity = target.Unit * CONFIG.maxVelocity
 		end
 	end
 end
 
--- Primer clamp antes de que el usuario toque nada.
+-- Primer clamp antes del primer Heartbeat.
 governorTick(1 / 60)
 
--- ------------------------------------------------------------
--- Límite de remotos (opcional, depende del executor)
--- ------------------------------------------------------------
+-- ============================================================
+-- LÍMITE DE REMOTOS
+-- ============================================================
 
 local function installRemoteLimit(remote, interval)
 	if destroyed or not remote then
@@ -262,8 +481,6 @@ local function installRemoteSet(folder)
 	installRemoteLimit(folder:FindFirstChild("Sprint"), CONFIG.remoteLimits.Sprint)
 end
 
--- Si el juego ya cargó, los hooks quedan puestos en el mismo tick.
--- Si no, el gobernador ya está activo y los hooks entran al aparecer.
 local existingFolder = ReplicatedStorage:FindFirstChild("BallRemotes")
 if existingFolder then
 	installRemoteSet(existingFolder)
@@ -277,9 +494,9 @@ else
 	end)
 end
 
--- ------------------------------------------------------------
--- Interfaz: píldora arrastrable (siempre activa)
--- ------------------------------------------------------------
+-- ============================================================
+-- INTERFAZ: PÍLDORA ARRASTRABLE
+-- ============================================================
 
 local dragging = false
 local dragStart = nil
@@ -323,6 +540,24 @@ table.insert(connections, UserInputService.InputEnded:Connect(function(input)
 	end
 end))
 
+-- Clamp extra antes del render: el anti-cheat cliente puede correr
+-- en RenderStepped o en Heartbeat y ver la velocidad un frame antes.
+table.insert(connections, RunService.RenderStepped:Connect(function()
+	local _, humanoid, root = getCharacter()
+	if not root then
+		return
+	end
+	if humanoid.WalkSpeed > CONFIG.maxWalkSpeed then
+		humanoid.WalkSpeed = CONFIG.maxWalkSpeed
+	end
+	local velocity = root.AssemblyLinearVelocity
+	local horizontal = flat(velocity)
+	if horizontal.Magnitude > CONFIG.maxVelocity then
+		horizontal = horizontal.Unit * CONFIG.maxVelocity
+		root.AssemblyLinearVelocity = Vector3.new(horizontal.X, velocity.Y, horizontal.Z)
+	end
+end))
+
 table.insert(connections, RunService.Heartbeat:Connect(function(dt)
 	governorTick(dt)
 	refreshStatus()
@@ -336,9 +571,9 @@ end))
 
 refreshStatus()
 
--- ------------------------------------------------------------
--- Limpieza / reejecución
--- ------------------------------------------------------------
+-- ============================================================
+-- LIMPIEZA / REEJECUCIÓN
+-- ============================================================
 
 local function destroy()
 	if destroyed then
@@ -351,9 +586,9 @@ local function destroy()
 		end)
 	end
 	table.clear(connections)
-	for _, restore in ipairs(hooks) do
-		pcall(restore)
-	end
+	-- Los hooks no se restauran: si otro script quedó encadenado debajo,
+	-- restaurar acá lo borraría. destroyed=true los deja en pass-through.
+	table.clear(restores)
 	table.clear(hooks)
 	pcall(function()
 		gui:Destroy()
@@ -364,7 +599,7 @@ local function destroy()
 end
 
 env.OJailACBypass = {
-	version = "1.1",
+	version = "1.2",
 	destroy = destroy,
 	config = CONFIG,
 }
