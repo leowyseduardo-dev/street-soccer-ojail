@@ -3371,12 +3371,8 @@ end)
 local _, antiCheatBody = makeCard(
 	systemPage,
 	"Bypass Anti-Cheat",
-	"Gobernador de 0.4 s: recorta picos de velocidad, vuelo y WalkSpeed",
-	"system.bypass",
-	function(on)
-		governorReset()
-		notify("Bypass Anti-Cheat " .. (on and "activado" or "desactivado"), on and "on" or "off")
-	end
+	"Siempre activo desde que carga el hub: no es una opción ni se puede apagar",
+	nil
 )
 makeSlider(antiCheatBody, "system.speedCap", "Límite de velocidad", 24, 80, 1, function(value)
 	return string.format("%d studs/s", value)
@@ -3724,6 +3720,8 @@ panic = function()
 			cfg[key] = false
 		end
 	end
+	-- El bypass es la capa de seguridad: no entra en el apagado total.
+	cfg["system.bypass"] = true
 	local _, humanoid = getCharacter()
 	if humanoid and Runtime.baseWalkSpeed then
 		humanoid.WalkSpeed = Runtime.baseWalkSpeed
@@ -3746,7 +3744,7 @@ panic = function()
 	end
 	refreshUI()
 	markDirty()
-	notify("Todos los módulos desactivados", "danger")
+	notify("Módulos desactivados; bypass anti-cheat sigue activo", "danger")
 end
 
 cleanup = function()

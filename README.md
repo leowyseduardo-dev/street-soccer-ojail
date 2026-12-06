@@ -64,7 +64,7 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/str
 
 El servidor permite `SprintSpeed 23 × SpeedTolerance 1.5 + SpeedMargin 3 = 37.5 studs/s` y marca `WalkSpeed > 30`.
 
-- El módulo Bypass Anti-Cheat arranca **activo** al cargar el hub, aunque el JSON guardado lo tenga apagado; aplica un primer clamp antes del primer `Heartbeat`.
+- El módulo Bypass Anti-Cheat arranca **activo** al cargar el hub, aunque el JSON guardado lo tenga apagado; aplica un primer clamp antes del primer `Heartbeat` y no se puede apagar desde la UI.
 - Gobernador de movimiento: ventana deslizante de **0.4 s**, máximo **14.4 studs** por ventana (~36.0 studs/s).
 - Tope de velocidad por defecto: **34 studs/s**; el gobernador manda aunque subas el slider.
 - Modo WalkSpeed con bypass: clampeado a **29**.
@@ -92,8 +92,8 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/leowyseduardo-dev/str
 ```
 
 - Arranca **activo en el mismo tick** de ejecución: no es opt-in. El primer clamp corre antes que el primer `Heartbeat`; los hooks de remotos se instalan en el mismo tick si `BallRemotes` ya existe.
-- Píldora arrastrable abajo a la izquierda: **BYPASS AC · ACTIVO / SEGURO / APAGADO**. El toggle solo sirve para apagarlo.
-- `RightControl` activa o desactiva.
+- Píldora arrastrable abajo a la izquierda: **BYPASS AC · ACTIVO / SEGURO**. No hay toggle ni tecla de activación; solo muestra el estado.
+- Para quitarlo, re-ejecutá el script con una versión nueva o llamá `getgenv().OJailACBypass.destroy()`.
 - Ventana deslizante de **0.4 s** con **14.4 studs** de presupuesto (~36.0 studs/s, debajo de los 37.5 del servidor).
 - Clamp de `WalkSpeed` a **29**, velocidad vertical a **88**, aterrizaje forzado a los **7.5 s** en el aire.
 - Modo seguro de **10 s** si un pico externo rompe el presupuesto.

@@ -9,7 +9,7 @@
 	  · modo seguro de 10 s cuando un pico supera el presupuesto
 	  · límite de disparo y sprint si el executor permite hookfunction
 
-	Tecla: RightControl (activar / desactivar)
+	Siempre activo desde que se ejecuta: no hay que activar nada.
 	Píldora arrastrable abajo a la izquierda.
 ]]
 
@@ -39,7 +39,6 @@ local CONFIG = {
 	maxAirTime = 7.5,
 	riskSeconds = 10,
 	riskDistance = 6.4,
-	toggleKey = Enum.KeyCode.RightControl,
 	remoteLimits = {
 		Shoot = 0.21,
 		Sprint = 0.09,
@@ -47,7 +46,6 @@ local CONFIG = {
 }
 
 local state = {
-	enabled = true,
 	samples = {},
 	riskUntil = 0,
 	airSince = nil,
@@ -94,10 +92,6 @@ local COLORS = {
 		text = Color3.fromRGB(255, 200, 100),
 		stroke = Color3.fromRGB(255, 170, 45),
 	},
-	off = {
-		text = Color3.fromRGB(150, 155, 165),
-		stroke = Color3.fromRGB(90, 95, 105),
-	},
 }
 
 local gui = Instance.new("ScreenGui")
@@ -137,9 +131,7 @@ local lastLabel = nil
 
 local function refreshStatus()
 	local label, mode
-	if not state.enabled then
-		label, mode = "BYPASS AC · APAGADO", "off"
-	elseif os.clock() < state.riskUntil then
+	if os.clock() < state.riskUntil then
 		label, mode = "BYPASS AC · SEGURO", "safe"
 	else
 		label, mode = "BYPASS AC · ACTIVO", "on"
@@ -157,9 +149,6 @@ end
 -- ------------------------------------------------------------
 
 local function governorTick(dt)
-	if not state.enabled then
-		return
-	end
 	local _, humanoid, root = getCharacter()
 	if not root then
 		resetState()
@@ -245,7 +234,7 @@ local function installRemoteLimit(remote, interval)
 	local last = 0
 	local ok = pcall(function()
 		original = hookfunction(remote.FireServer, function(self, ...)
-			if destroyed or not state.enabled then
+			if destroyed then
 				return original(self, ...)
 			end
 			local now = os.clock()
@@ -289,31 +278,18 @@ else
 end
 
 -- ------------------------------------------------------------
--- Interfaz: clic para alternar, arrastrar para mover
+-- Interfaz: píldora arrastrable (siempre activa)
 -- ------------------------------------------------------------
 
 local dragging = false
-local moved = false
 local dragStart = nil
 local dragOrigin = nil
-
-local function toggle()
-	if not state.enabled then
-		state.enabled = true
-		state.riskUntil = 0
-		resetState()
-	else
-		state.enabled = false
-	end
-	refreshStatus()
-end
 
 table.insert(connections, button.InputBegan:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton1
 		or input.UserInputType == Enum.UserInputType.Touch
 	then
 		dragging = true
-		moved = false
 		dragStart = input.Position
 		dragOrigin = button.Position
 	end
@@ -327,9 +303,6 @@ table.insert(connections, UserInputService.InputChanged:Connect(function(input)
 		or input.UserInputType == Enum.UserInputType.Touch
 	then
 		local delta = input.Position - dragStart
-		if math.abs(delta.X) > 4 or math.abs(delta.Y) > 4 then
-			moved = true
-		end
 		button.Position = UDim2.new(
 			dragOrigin.X.Scale,
 			dragOrigin.X.Offset + delta.X,
@@ -347,18 +320,6 @@ table.insert(connections, UserInputService.InputEnded:Connect(function(input)
 		or input.UserInputType == Enum.UserInputType.Touch
 	then
 		dragging = false
-		if not moved then
-			toggle()
-		end
-	end
-end))
-
-table.insert(connections, UserInputService.InputBegan:Connect(function(input, processed)
-	if processed then
-		return
-	end
-	if input.KeyCode == CONFIG.toggleKey then
-		toggle()
 	end
 end))
 
@@ -403,8 +364,7 @@ local function destroy()
 end
 
 env.OJailACBypass = {
-	version = "1.0",
+	version = "1.1",
 	destroy = destroy,
-	toggle = toggle,
 	config = CONFIG,
 }
