@@ -1,0 +1,29 @@
+{
+  "name": "StreetSoccer",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "BallConfig": {
+        "$path": "src/shared/BallConfig.lua"
+      }
+    },
+    "ServerScriptService": {
+      "CourtBuilder": {
+        "$path": "src/server/CourtBuilder.server.lua"
+      },
+      "BallService": {
+        "$path": "src/server/BallService.server.lua"
+      },
+      "AntiCheat": {
+        "$path": "src/server/AntiCheat.lua"
+      }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "StreetSoccerClient": {
+          "$path": "src/client/StreetSoccerClient.client.lua"
+        }
+      }
+    }
+  }
+}
